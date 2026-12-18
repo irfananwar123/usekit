@@ -11,7 +11,7 @@ for (var i = 0; i < lines.length; i++) {
   }
   // Check for href attributes
   var hrefMatch = line.match(/href=[\"'`]([^\"'`>]+)[\"'`]/);
-  if (hrefMatch) {
+  if (hrefMatch) { 
     images.push({ line: i + 1, url: hrefMatch[1], context: line.substring(0, 100) });
   }
 }
