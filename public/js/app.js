@@ -370,8 +370,13 @@
   }
   // ----------------------------- Data loading -----------------------------
   async function loadTools() {
-    const data = await api('/api/tools', { method: 'GET', headers: {} });
-    state.tools = (data.tools || []).map(normalizeTool);
+    try {
+      const data = await api('/api/tools', { method: 'GET', headers: {}, credentials: 'omit' });
+      state.tools = (data.tools || []).map(normalizeTool);
+    } catch (err) {
+      console.error('Failed to load tools:', err);
+      throw err;
+    }
     // Derive categories/tags/stats
     buildDerived();
     applyFilters();
