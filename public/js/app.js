@@ -131,6 +131,18 @@
     return { avg: Math.round(blendedAvg * 10) / 10, count: totalCount, histogram: hist, reviews: mergedReviews, source: 'mixed' };
   }
 
+  function renderStars(avg) {
+    const full = Math.floor(avg);
+    const half = (avg - full) >= 0.4 && full < 5;
+    let out = '';
+    for (let i = 0; i < 5; i++) {
+      if (i < full) out += '⭐';
+      else if (i === full && half) out += '⭐'; // simple: round visually
+      else out += '☆';
+    }
+    return out;
+  }
+
   function showToast(message, type = '') {
     const wrap = $('toastWrap');
     const el = document.createElement('div');
@@ -651,9 +663,9 @@
     const half = (avg - full) >= 0.4 && full < 5;
     let out = '';
     for (let i = 0; i < 5; i++) {
-      if (i < full) out += 'â˜…';
-      else if (i === full && half) out += 'â˜…'; // simple: round visually
-      else out += 'â˜†';
+      if (i < full) out += '⭐';
+      else if (i === full && half) out += '⭐'; // simple: round visually
+      else out += '☆';
     }
     return out;
   }
@@ -748,7 +760,7 @@
           <p class="top-app-desc">${escapeHtml(tool.description)}</p>
           <div class="top-app-footer">
             <div class="mini-meta">
-              <span><span class="star-inline">â˜…</span>${r.avg.toFixed(1)}</span>
+              <span><span class="star-inline">⭐</span>${r.avg.toFixed(1)}</span>
               ${badge}
             </div>
             <span class="arrow-link" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
@@ -811,7 +823,7 @@
         <div class="tool-tags">${tags}</div>
         <div class="tool-card-bottom">
           <div class="tool-meta">
-            <span title="Rating"><span class="meta-star">â˜…</span>${r.avg.toFixed(1)}</span>
+            <span title="Rating"><span class="meta-star">⭐</span>${r.avg.toFixed(1)}</span>
             <span title="Launches">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="vertical-align:-1px"><path d="M15 3h6v6M10 14 21 3M18 13v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               ${formatNumber(tool.clicks)}
@@ -939,7 +951,7 @@
           <h2 class="app-detail-name" id="appModalTitle">${escapeHtml(tool.name)}</h2>
           <p class="app-detail-desc">${escapeHtml(tool.description)}</p>
           <div class="app-detail-meta">
-            <span><span class="meta-star">â˜…</span> ${r.avg.toFixed(1)} (${formatNumber(r.count)} ratings)</span>
+            <span><span class="meta-star">⭐</span> ${r.avg.toFixed(1)} (${formatNumber(r.count)} ratings)</span>
             <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="vertical-align:-1px"><path d="M15 3h6v6M10 14 21 3M18 13v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg> ${formatNumber(tool.clicks)} launches</span>
             <span class="mono">${escapeHtml(domain)}</span>
           </div>
@@ -1023,7 +1035,7 @@
               <div class="review-date">${escapeHtml(dateLabel)}</div>
             </div>
           </div>
-          <div class="review-stars" aria-label="${rev.rating} out of 5 stars">${'â˜…'.repeat(rev.rating)}${'â˜†'.repeat(5 - rev.rating)}</div>
+          <div class="review-stars" aria-label="${rev.rating} out of 5 stars">${'⭐'.repeat(rev.rating)}${'☆'.repeat(5 - rev.rating)}</div>
         </div>
         <p class="review-text">${escapeHtml(rev.comment || '')}</p>
         <div class="review-actions">
@@ -1049,7 +1061,7 @@
       <form class="review-form" id="reviewForm" novalidate>
         <div class="review-form-title">Write a review</div>
         <div class="star-picker" id="starPicker" aria-label="Choose rating">
-          ${[1,2,3,4,5].map(n => `<button type="button" class="star-pick" data-star="${n}" aria-label="${n} star${n>1?'s':''}">â˜…</button>`).join('')}
+          ${[1,2,3,4,5].map(n => `<button type="button" class="star-pick" data-star="${n}" aria-label="${n} star${n>1?'s':''}">⭐</button>`).join('')}
         </div>
         <input type="hidden" name="rating" id="reviewRating" value="5" />
         <div class="review-form-row">

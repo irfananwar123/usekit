@@ -358,7 +358,7 @@
       <tr>
         <td style="color:#EEF5FF; font-weight:600;">${escapeHtml(r.tool_name || '')}</td>
         <td>${escapeHtml(r.user_name || '')}</td>
-        <td><span style="color:#F6C76E; font-family:var(--font-mono);">${'â˜…'.repeat(Number(r.rating||0))}</span> <span class="muted" style="font-size:0.74rem;">${Number(r.rating||0)}/5</span></td>
+        <td><span style="color:#F6C76E; font-family:var(--font-mono);">${'⭐'.repeat(Number(r.rating||0))}</span> <span class="muted" style="font-size:0.74rem;">${Number(r.rating||0)}/5</span></td>
         <td style="max-width:320px;"><div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:320px;" title="${escapeHtml(r.comment||'')}">${escapeHtml(r.comment || '')}</div></td>
         <td><button class="btn-xs btn-xs-danger" data-delete-review="${escapeHtml(r.id)}">Delete</button></td>
       </tr>
