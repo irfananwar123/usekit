@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Admin — Tools Free</title>
+  <meta name="robots" content="noindex,nofollow" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css" />
+  <style>
+    .admin-main { padding: 112px 0 60px; }
+    .admin-head { display:flex; align-items:flex-end; justify-content:space-between; gap:20px; flex-wrap:wrap; margin-bottom: 24px; }
+    .admin-title { font-family: var(--font-display); font-size: clamp(2rem, 4.5vw, 3.2rem); line-height:1.06; letter-spacing:-0.03em; font-weight:800; color:#F4F8FF; margin-top:10px; }
+    .admin-sub { color:#9AAFCB; margin-top:10px; line-height:1.7; }
+    .admin-stats { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:16px; margin-bottom: 24px; }
+    .stat-card { padding:20px; }
+    .stat-card-label { font-size:0.68rem; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:#8FA6C8; font-family:var(--font-mono); margin-bottom:10px; }
+    .stat-card-value { font-family:var(--font-display); font-size:2rem; font-weight:800; letter-spacing:-0.03em; color:#F5F9FF; line-height:1; margin-bottom:6px; }
+    .stat-card-note { font-size:0.78rem; color:#8FA5C5; }
+
+    .admin-grid { display:grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap:20px; margin-bottom: 20px; }
+    .panel { padding:24px; }
+    .panel-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:18px; flex-wrap:wrap; }
+    .panel-title-lg { font-family:var(--font-display); font-size:1.25rem; font-weight:800; letter-spacing:-0.02em; color:#F2F7FF; margin-bottom:4px; }
+    .panel-sub { font-size:0.84rem; color:#93A8C6; line-height:1.7; }
+
+    .admin-form { display:flex; flex-direction:column; gap:14px; }
+    .admin-form-grid { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+    .admin-form-grid-3 { display:grid; grid-template-columns: 1fr 1fr 1fr; gap:14px; }
+    .field-row { display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap; }
+    .field-row .field { flex:1; min-width: 180px; }
+    .check-row { display:flex; align-items:center; gap:18px; flex-wrap:wrap; padding:4px 0; }
+    .check { display:inline-flex; align-items:center; gap:10px; font-size:0.86rem; color:#D7E6FA; cursor:pointer; }
+    .check input { width:18px; height:18px; accent-color:#1D6BFF; }
+
+    .table-wrap { overflow:auto; border-radius:14px; border:1px solid rgba(148,163,184,0.10); }
+    .admin-table { width:100%; min-width: 860px; border-collapse:separate; border-spacing:0; }
+    .admin-table th, .admin-table td { padding:12px 12px; text-align:left; vertical-align:middle; border-bottom:1px solid rgba(148,163,184,0.08); font-size:0.82rem; }
+    .admin-table th { font-size:0.68rem; font-weight:700; letter-spacing:0.12em; text-transform:uppercase; color:#8FA6C8; font-family:var(--font-mono); background: rgba(255,255,255,0.02); position:sticky; top:0; }
+    .admin-table tr:hover td { background: rgba(255,255,255,0.02); }
+    .admin-table td { color:#C9D8EC; }
+    .table-tool { display:flex; align-items:center; gap:12px; min-width:220px; }
+    .table-tool-icon { width:36px; height:36px; border-radius:10px; overflow:hidden; background:rgba(255,255,255,0.05); border:1px solid rgba(148,163,184,0.12); display:grid; place-items:center; flex-shrink:0; }
+    .table-tool-icon img { width:100%; height:100%; object-fit:cover; display:block; }
+    .table-tool-icon span { font-family:var(--font-display); font-weight:800; font-size:0.8rem; color:#ECF5FF; }
+    .table-tool-name { font-weight:600; color:#EEF5FF; }
+    .table-tool-url { font-size:0.72rem; color:#7F96B6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:240px; }
+    .status-pill { display:inline-flex; align-items:center; padding:5px 8px; border-radius:999px; font-size:0.62rem; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; font-family:var(--font-mono); border:1px solid transparent; }
+    .status-approved { color:#86EFAC; background:rgba(74,222,128,0.08); border-color:rgba(74,222,128,0.2); }
+    .status-pending { color:#FDE68A; background:rgba(251,191,36,0.08); border-color:rgba(251,191,36,0.2); }
+    .table-actions { display:flex; gap:8px; flex-wrap:wrap; }
+    .btn-xs { height:32px; padding:0 10px; font-size:0.72rem; border-radius:8px; font-weight:700; border:1px solid transparent; cursor:pointer; transition:all var(--transition); white-space:nowrap; }
+    .btn-xs-ghost { background:rgba(255,255,255,0.04); border-color:rgba(148,163,184,0.14); color:#D8E8FA; }
+    .btn-xs-ghost:hover { background:rgba(255,255,255,0.08); }
+    .btn-xs-primary { background:rgba(29,107,255,0.18); border-color:rgba(29,107,255,0.3); color:#CFE4FF; }
+    .btn-xs-primary:hover { background:rgba(29,107,255,0.28); }
+    .btn-xs-danger { background:rgba(239,68,68,0.08); border-color:rgba(239,68,68,0.22); color:#FCA5A5; }
+    .btn-xs-danger:hover { background:rgba(239,68,68,0.14); }
+
+    .admin-note { font-size:0.76rem; color:#7F96B6; line-height:1.7; margin-top:10px; }
+    .divider { height:1px; background:rgba(148,163,184,0.10); margin: 18px 0; }
+
+    .empty-row { padding:24px; text-align:center; color:#8FA5C5; font-size:0.9rem; }
+
+    .inline-edit-grid { display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap:10px; margin-top:10px; padding:14px; background:rgba(0,0,0,0.18); border-radius:12px; border:1px solid rgba(148,163,184,0.10); }
+    .inline-edit-grid .field { gap:4px; }
+    .inline-edit-grid .field-label { font-size:0.68rem; }
+    .inline-edit-grid .input { min-height:40px; padding:8px 10px; font-size:0.8rem; }
+
+    @media (max-width: 1200px) { .admin-stats { grid-template-columns: repeat(3, minmax(0,1fr)); } .admin-grid { grid-template-columns: 1fr; } }
+    @media (max-width: 700px) { .admin-stats { grid-template-columns: repeat(2, minmax(0,1fr)); } .admin-form-grid, .admin-form-grid-3 { grid-template-columns: 1fr; } .inline-edit-grid { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 480px) { .admin-stats { grid-template-columns: 1fr; } .inline-edit-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="page-bg" aria-hidden="true">
+    <div class="beam beam-a"></div>
+    <div class="beam beam-b"></div>
+    <div class="grid-overlay"></div>
+    <div class="noise"></div>
+  </div>
+
+  <header class="site-header scrolled">
+    <div class="container nav-wrap">
+      <a class="brand" href="/" aria-label="Tools Free home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 16.9 6.2 20l1.1-6.6L2.6 8.8l6.5-.9L12 2z" fill="url(#lg)"/><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7DD3FC"/><stop offset="100%" stop-color="#1D6BFF"/></linearGradient></defs></svg>
+        </span>
+        <span class="brand-name">Tools <span class="brand-accent">Free</span></span>
+      </a>
+      <div class="nav-actions" style="margin-left:auto;">
+        <span class="meta-chip" id="adminUserChip">Checking access...</span>
+        <a class="btn btn-glass btn-small" href="/">View Store</a>
+        <button class="btn btn-ghost btn-small" id="adminLogoutBtn">Log out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="admin-main">
+    <div class="container">
+      <div class="admin-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-line"></span><span>ADMIN DASHBOARD</span></p>
+          <h1 class="admin-title">Manage the <span class="gradient-text">store.</span></h1>
+          <p class="admin-sub">Add tools, review submissions, and keep the catalog sharp.</p>
+        </div>
+        <div>
+          <button class="btn btn-glass" id="refreshAdminBtn">Refresh data</button>
+        </div>
+      </div>
+
+      <div class="admin-stats" id="adminStats">
+        <div class="glass-card stat-card"><div class="stat-card-label">Total Users</div><div class="stat-card-value" id="statUsers">-</div><div class="stat-card-note">Registered accounts</div></div>
+        <div class="glass-card stat-card"><div class="stat-card-label">Approved Tools</div><div class="stat-card-value" id="statApproved">-</div><div class="stat-card-note">Live in the directory</div></div>
+        <div class="glass-card stat-card"><div class="stat-card-label">Pending</div><div class="stat-card-value" id="statPending">-</div><div class="stat-card-note">Awaiting review</div></div>
+        <div class="glass-card stat-card"><div class="stat-card-label">Reviews</div><div class="stat-card-value" id="statReviews">-</div><div class="stat-card-note">User-submitted reviews</div></div>
+        <div class="glass-card stat-card"><div class="stat-card-label">Total Clicks</div><div class="stat-card-value" id="statClicks">-</div><div class="stat-card-note">Tool launches tracked</div></div>
+      </div>
+
+      <div class="admin-grid">
+        <!-- Add tool -->
+        <section class="glass-card panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title-lg">Add a tool</h2>
+              <p class="panel-sub">Publish a new tool to the store. Logo can be auto-fetched from the website.</p>
+            </div>
+          </div>
+          <form id="addToolForm" class="admin-form" novalidate>
+            <div class="admin-form-grid">
+              <label class="field"><span class="field-label">Tool name *</span><input class="input" name="name" required maxlength="80" placeholder="e.g. Notion" /></label>
+              <label class="field"><span class="field-label">Website URL *</span><input class="input" name="url" required placeholder="https://..." /></label>
+            </div>
+            <div class="admin-form-grid">
+              <label class="field"><span class="field-label">Category *</span>
+                <select class="input" name="category">
+                  <option>AI</option><option>Design</option><option>Productivity</option><option>Development</option><option>Images</option><option>Video</option><option>Writing</option><option>Marketing</option><option>Security</option><option>Utilities</option><option>Other</option>
+                </select>
+              </label>
+              <label class="field"><span class="field-label">Badge</span><input class="input" name="badge" maxlength="20" placeholder="TOP, HOT, NEW..." /></label>
+            </div>
+            <label class="field"><span class="field-label">Tags (comma separated)</span><input class="input" name="tags" placeholder="ai, writing, productivity" /></label>
+            <label class="field"><span class="field-label">Description *</span><textarea class="input textarea" name="description" rows="3" required maxlength="800" placeholder="What does this tool do?"></textarea></label>
+            <div class="field-row">
+              <label class="field" style="flex:1;"><span class="field-label">Logo URL (optional)</span><input class="input" name="logo" placeholder="https://.../icon.png" /></label>
+              <button type="button" class="btn btn-glass" id="autoFetchLogoBtn" style="height:48px; margin-bottom:0;">Auto-fetch logo</button>
+            </div>
+            <div class="admin-form-grid-3">
+              <label class="field"><span class="field-label">Trending score (0-100)</span><input class="input" name="trending_score" type="number" min="0" max="100" value="70" /></label>
+              <div class="field"><span class="field-label">Flags</span>
+                <div class="check-row" style="padding-top:10px;">
+                  <label class="check"><input type="checkbox" name="featured" /> Featured</label>
+                  <label class="check"><input type="checkbox" name="is_new" /> New</label>
+                </div>
+              </div>
+            </div>
+            <div class="form-feedback" id="addToolFeedback" aria-live="polite"></div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary" id="addToolBtn">Add tool</button>
+              <span class="form-note">Tool will be published immediately as approved.</span>
+            </div>
+          </form>
+        </section>
+
+        <!-- Pending submissions -->
+        <section class="glass-card panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title-lg">Pending submissions</h2>
+              <p class="panel-sub">User-submitted tools waiting for review. Approve to publish or reject to remove.</p>
+            </div>
+            <span class="meta-chip"><span class="meta-dot"></span><span id="pendingCount">0</span> pending</span>
+          </div>
+          <div class="table-wrap">
+            <table class="admin-table">
+              <thead><tr><th>Tool</th><th>Category</th><th>Submitted</th><th>Actions</th></tr></thead>
+              <tbody id="pendingTableBody">
+                <tr><td colspan="4" class="empty-row">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- Manage tools -->
+      <section class="glass-card panel" style="margin-bottom:20px;">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title-lg">Manage tools</h2>
+            <p class="panel-sub">Edit, feature, or remove tools from the catalog.</p>
+          </div>
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <input class="input" id="adminToolSearch" placeholder="Filter tools..." style="min-width:220px; height:42px;" />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="admin-table">
+            <thead><tr><th>Tool</th><th>Category</th><th>Status</th><th>Clicks</th><th>Flags</th><th>Actions</th></tr></thead>
+            <tbody id="toolsTableBody">
+              <tr><td colspan="6" class="empty-row">Loading...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Users & Reviews -->
+      <div class="admin-grid">
+        <section class="glass-card panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title-lg">Users</h2>
+              <p class="panel-sub">Registered accounts on the platform.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="admin-table" style="min-width:520px;">
+              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Joined</th></tr></thead>
+              <tbody id="usersTableBody">
+                <tr><td colspan="4" class="empty-row">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="glass-card panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title-lg">Recent reviews</h2>
+              <p class="panel-sub">Moderate user reviews. Delete spam or inappropriate content.</p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="admin-table" style="min-width:620px;">
+              <thead><tr><th>Tool</th><th>User</th><th>Rating</th><th>Comment</th><th>Action</th></tr></thead>
+              <tbody id="reviewsTableBody">
+                <tr><td colspan="5" class="empty-row">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <div class="toast-wrap" id="toastWrap" aria-live="polite" aria-atomic="true"></div>
+  <script src="/js/admin.js"></script>
+</body>
+</html>

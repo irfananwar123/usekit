@@ -1,0 +1,949 @@
+/**
+ * server.js - Tools Free (Web Tools Store)
+ * Express backend: static frontend, auth, tools API, reviews, pins, admin, sitemap/robots, tool pages.
+ */
+require('dotenv').config();
+
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
+const cookieParser = require('cookie-parser');
+const { db, slugify, nowISO } = require('./db');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+const SESSION_SECRET = process.env.SESSION_SECRET || 'dev-insecure-session-secret-change-me';
+const SESSION_COOKIE = 'tf_session';
+const SESSION_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
+
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '300kb' }));
+app.use(express.urlencoded({ extended: false }));
+app.use(cookieParser());
+
+/* ----------------------------- Utilities ----------------------------- */
+
+function safeStr(v, max = 500) {
+  return String(v == null ? '' : v).trim().slice(0, max);
+}
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || '').trim());
+}
+function normalizeUrl(url) {
+  let u = safeStr(url, 1000);
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+  try {
+    const parsed = new URL(u);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
+}
+function getDomain(url) {
+  try { return new URL(normalizeUrl(url)).hostname; } catch { return ''; }
+}
+function escapeHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+function parseTags(input) {
+  if (Array.isArray(input)) return input.map(t => safeStr(t, 30)).filter(Boolean).slice(0, 12);
+  return String(input || '')
+    .split(',')
+    .map(t => safeStr(t, 30))
+    .filter(Boolean)
+    .slice(0, 12);
+}
+function pick(obj, keys) {
+  const out = {};
+  for (const k of keys) if (obj[k] !== undefined) out[k] = obj[k];
+  return out;
+}
+
+/* ----------------------------- Auth (scrypt + signed cookie) ----------------------------- */
+
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return `scrypt$${salt}$${derived}`;
+}
+
+function verifyPassword(password, stored) {
+  try {
+    const parts = String(stored || '').split('$');
+    if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+    const salt = parts[1];
+    const expected = Buffer.from(parts[2], 'hex');
+    const actual = crypto.scryptSync(String(password), salt, 64);
+    if (expected.length !== actual.length) return false;
+    return crypto.timingSafeEqual(expected, actual);
+  } catch {
+    return false;
+  }
+}
+
+function base64url(buf) {
+  return Buffer.from(buf).toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+function base64urlDecode(str) {
+  const pad = 4 - (str.length % 4 || 4);
+  const b64 = str.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(pad === 4 ? 0 : pad);
+  return Buffer.from(b64, 'base64');
+}
+
+function signSession(payload) {
+  const data = base64url(JSON.stringify(payload));
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  return `${data}.${sig}`;
+}
+
+function verifySession(token) {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [data, sig] = parts;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const payload = JSON.parse(base64urlDecode(data).toString('utf8'));
+    if (!payload || !payload.uid || !payload.exp) return null;
+    if (Date.now() > payload.exp) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function setSessionCookie(res, userId) {
+  const token = signSession({ uid: userId, exp: Date.now() + SESSION_MAX_AGE_MS });
+  res.cookie(SESSION_COOKIE, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: IS_PROD,
+    maxAge: SESSION_MAX_AGE_MS,
+    path: '/'
+  });
+}
+function clearSessionCookie(res) {
+  res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: 'lax', secure: IS_PROD, path: '/' });
+}
+
+async function getAuthUser(req) {
+  const payload = verifySession(req.cookies[SESSION_COOKIE]);
+  if (!payload) return null;
+  const user = await db.getUserById(payload.uid);
+  if (!user) return null;
+  return { id: user.id, name: user.name, email: user.email, role: user.role, created_at: user.created_at };
+}
+
+async function requireAuth(req, res, next) {
+  const user = await getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Authentication required.' });
+  req.user = user;
+  next();
+}
+
+async function requireAdmin(req, res, next) {
+  const user = await getAuthUser(req);
+  if (!user) return res.status(401).json({ error: 'Authentication required.' });
+  if (user.role !== 'admin') return res.status(403).json({ error: 'Admin access required.' });
+  req.user = user;
+  next();
+}
+
+/* ----------------------------- Logo scraper ----------------------------- */
+
+function resolveUrlMaybe(baseUrl, maybe) {
+  if (!maybe) return '';
+  const raw = String(maybe).trim();
+  if (!raw) return '';
+  if (/^data:/i.test(raw)) return '';
+  try {
+    return new URL(raw, baseUrl).toString();
+  } catch {
+    return '';
+  }
+}
+
+function parseIconFromHtml(html, baseUrl) {
+  const links = [];
+  // match <link ...>
+  const linkTagRe = /<link\b[^>]*>/ig;
+  let m;
+  while ((m = linkTagRe.exec(html))) {
+    const tag = m[0];
+    const relMatch = tag.match(/\brel\s*=\s*["']([^"']+)["']/i);
+    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    const sizesMatch = tag.match(/\bsizes\s*=\s*["']([^"']+)["']/i);
+    if (!relMatch || !hrefMatch) continue;
+    const rel = relMatch[1].toLowerCase();
+    if (!rel.includes('icon')) continue;
+    const href = resolveUrlMaybe(baseUrl, hrefMatch[1]);
+    if (!href) continue;
+    let score = 0;
+    if (rel.includes('apple-touch-icon')) score += 100;
+    if (rel.includes('shortcut')) score += 10;
+    if (rel.includes('icon')) score += 20;
+    const sizes = sizesMatch ? sizesMatch[1].toLowerCase() : '';
+    const sizeNum = parseInt(sizes, 10);
+    if (!Number.isNaN(sizeNum)) score += Math.min(sizeNum, 512) / 10;
+    if (href.endsWith('.png')) score += 5;
+    if (href.endsWith('.svg')) score += 3;
+    links.push({ href, score });
+  }
+  // og:image as a weaker fallback
+  const ogMatch = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["'][^>]*>/i)
+    || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["'][^>]*>/i);
+  if (ogMatch) {
+    const href = resolveUrlMaybe(baseUrl, ogMatch[1]);
+    if (href) links.push({ href, score: 5 });
+  }
+  links.sort((a, b) => b.score - a.score);
+  return links.length ? links[0].href : '';
+}
+
+async function scrapeLogoForUrl(targetUrl) {
+  const normalized = normalizeUrl(targetUrl);
+  if (!normalized) throw new Error('Invalid URL');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(normalized, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; ToolsFreeBot/1.0; +https://toolsfree.local)',
+        'Accept': 'text/html,application/xhtml+xml'
+      }
+    });
+    const finalUrl = res.url || normalized;
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    let icon = '';
+    if (contentType.includes('text/html')) {
+      const html = await res.text();
+      icon = parseIconFromHtml(html, finalUrl);
+    }
+    if (!icon) {
+      // default favicon at origin
+      const u = new URL(finalUrl);
+      icon = `${u.origin}/favicon.ico`;
+    }
+    return { logo: icon, finalUrl, domain: new URL(finalUrl).hostname };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+/* ----------------------------- Seed data ----------------------------- */
+
+function seedTools() {
+  // A curated starter catalog (real, useful web tools)
+  return [
+    { name: 'ChatGPT', url: 'https://chatgpt.com', category: 'AI', tags: ['chat', 'writing', 'coding', 'assistant'], description: 'Conversational AI assistant for writing, coding, brainstorming, and everyday problem solving.', badge: 'TOP', featured: true, is_new: false, trending_score: 99, clicks: 2840 },
+    { name: 'Claude', url: 'https://claude.ai', category: 'AI', tags: ['chat', 'writing', 'reasoning', 'assistant'], description: 'A thoughtful AI assistant by Anthropic for analysis, writing, and coding.', badge: 'HOT', featured: true, is_new: false, trending_score: 96, clicks: 2210 },
+    { name: 'Perplexity', url: 'https://www.perplexity.ai', category: 'AI', tags: ['search', 'research', 'answers'], description: 'AI-powered answer engine that searches the web and cites sources.', badge: 'TRENDING', featured: false, is_new: true, trending_score: 93, clicks: 1670 },
+    { name: 'Gemini', url: 'https://gemini.google.com', category: 'AI', tags: ['chat', 'google', 'multimodal'], description: 'Google’s AI assistant for writing, planning, learning, and creative tasks.', badge: 'POPULAR', featured: false, is_new: false, trending_score: 91, clicks: 1980 },
+    { name: 'Canva', url: 'https://www.canva.com', category: 'Design', tags: ['design', 'templates', 'social', 'graphics'], description: 'Design anything with templates for social posts, presentations, logos, and more.', badge: 'TOP', featured: true, is_new: false, trending_score: 95, clicks: 3120 },
+    { name: 'Figma', url: 'https://www.figma.com', category: 'Design', tags: ['ui', 'design', 'collaboration', 'prototype'], description: 'Collaborative interface design tool for teams building products.', badge: 'PRO', featured: false, is_new: false, trending_score: 92, clicks: 2540 },
+    { name: 'Photopea', url: 'https://www.photopea.com', category: 'Design', tags: ['photo', 'editor', 'psd', 'free'], description: 'Advanced browser-based photo editor compatible with PSD, XD, and Sketch files.', badge: 'FREE', featured: false, is_new: false, trending_score: 88, clicks: 1890 },
+    { name: 'remove.bg', url: 'https://www.remove.bg', category: 'Design', tags: ['background', 'image', 'ai'], description: 'Remove image backgrounds automatically in seconds.', badge: 'AI', featured: false, is_new: false, trending_score: 86, clicks: 1750 },
+    { name: 'Notion', url: 'https://www.notion.so', category: 'Productivity', tags: ['notes', 'docs', 'wiki', 'tasks'], description: 'All-in-one workspace for notes, docs, projects, and team knowledge.', badge: 'TOP', featured: true, is_new: false, trending_score: 94, clicks: 3010 },
+    { name: 'TinyWow', url: 'https://tinywow.com', category: 'Productivity', tags: ['pdf', 'convert', 'files', 'utilities'], description: 'Free tools for PDF, images, video, writing, and file conversions.', badge: 'HANDY', featured: false, is_new: false, trending_score: 84, clicks: 1430 },
+    { name: 'Zapier', url: 'https://zapier.com', category: 'Productivity', tags: ['automation', 'integrations', 'workflow'], description: 'Automate workflows by connecting your favorite apps without code.', badge: 'PRO', featured: false, is_new: false, trending_score: 87, clicks: 1320 },
+    { name: 'Trello', url: 'https://trello.com', category: 'Productivity', tags: ['kanban', 'tasks', 'projects'], description: 'Visual project management with boards, lists, and cards.', badge: 'TEAM', featured: false, is_new: false, trending_score: 82, clicks: 1210 },
+    { name: 'GitHub', url: 'https://github.com', category: 'Development', tags: ['code', 'git', 'repos', 'collaboration'], description: 'Host, review, and ship code with the world’s leading developer platform.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 97, clicks: 4200 },
+    { name: 'CodePen', url: 'https://codepen.io', category: 'Development', tags: ['frontend', 'playground', 'css', 'js'], description: 'Social development environment for front-end designers and developers.', badge: 'DEV', featured: false, is_new: false, trending_score: 85, clicks: 1560 },
+    { name: 'JSFiddle', url: 'https://jsfiddle.net', category: 'Development', tags: ['playground', 'js', 'html', 'css'], description: 'Test and share JavaScript, CSS, and HTML code snippets online.', badge: 'CLASSIC', featured: false, is_new: false, trending_score: 74, clicks: 860 },
+    { name: 'Regex101', url: 'https://regex101.com', category: 'Development', tags: ['regex', 'testing', 'debug'], description: 'Build, test, and debug regular expressions with real-time explanations.', badge: 'DEV', featured: false, is_new: false, trending_score: 83, clicks: 990 },
+    { name: 'JSON Formatter', url: 'https://jsonformatter.org', category: 'Development', tags: ['json', 'format', 'validate'], description: 'Format, validate, and beautify JSON with a clean browser interface.', badge: 'UTILITY', featured: false, is_new: false, trending_score: 80, clicks: 1100 },
+    { name: 'Squoosh', url: 'https://squoosh.app', category: 'Images', tags: ['compress', 'images', 'webp', 'optimize'], description: 'Compress and compare images right in your browser.', badge: 'FAST', featured: false, is_new: false, trending_score: 89, clicks: 1675 },
+    { name: 'TinyPNG', url: 'https://tinypng.com', category: 'Images', tags: ['compress', 'png', 'webp', 'optimize'], description: 'Smart PNG and WebP compression for faster websites.', badge: 'POPULAR', featured: false, is_new: false, trending_score: 90, clicks: 2100 },
+    { name: 'Unsplash', url: 'https://unsplash.com', category: 'Images', tags: ['photos', 'free', 'stock'], description: 'Beautiful free images and photos you can download and use.', badge: 'FREE', featured: false, is_new: false, trending_score: 88, clicks: 1940 },
+    { name: 'Pixabay', url: 'https://pixabay.com', category: 'Images', tags: ['photos', 'vectors', 'free'], description: 'Free stock photos, illustrations, and vectors for creative projects.', badge: 'LIBRARY', featured: false, is_new: false, trending_score: 79, clicks: 980 },
+    { name: 'Google Fonts', url: 'https://fonts.google.com', category: 'Design', tags: ['fonts', 'typography', 'free'], description: 'Browse and use free, open-source fonts for web and design.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 92, clicks: 2600 },
+    { name: 'Coolors', url: 'https://coolors.co', category: 'Design', tags: ['colors', 'palette', 'generator'], description: 'Fast color palette generator for designers and developers.', badge: 'FUN', featured: false, is_new: false, trending_score: 87, clicks: 1490 },
+    { name: 'CapCut', url: 'https://www.capcut.com', category: 'Video', tags: ['video', 'editing', 'social'], description: 'Browser-friendly video editor for quick, polished content.', badge: 'NEW', featured: false, is_new: true, trending_score: 90, clicks: 1380 },
+    { name: 'Veed.io', url: 'https://www.veed.io', category: 'Video', tags: ['video', 'subtitles', 'editor'], description: 'Online video editor with subtitles, templates, and quick exports.', badge: 'CREATOR', featured: false, is_new: false, trending_score: 84, clicks: 1120 },
+    { name: 'Loom', url: 'https://www.loom.com', category: 'Video', tags: ['screen-recording', 'sharing', 'work'], description: 'Record your screen and camera to share quick video messages.', badge: 'WORK', featured: false, is_new: false, trending_score: 86, clicks: 1280 },
+    { name: 'Grammarly', url: 'https://www.grammarly.com', category: 'Writing', tags: ['grammar', 'writing', 'editing'], description: 'AI writing assistance for clarity, grammar, and tone.', badge: 'TOP', featured: false, is_new: false, trending_score: 89, clicks: 2050 },
+    { name: 'Hemingway Editor', url: 'https://hemingwayapp.com', category: 'Writing', tags: ['writing', 'clarity', 'editor'], description: 'Make your writing bold and clear with readability highlights.', badge: 'FOCUS', featured: false, is_new: false, trending_score: 75, clicks: 760 },
+    { name: 'QuillBot', url: 'https://quillbot.com', category: 'Writing', tags: ['paraphrase', 'writing', 'ai'], description: 'Paraphrasing and writing tools to refine your text.', badge: 'AI', featured: false, is_new: false, trending_score: 83, clicks: 1330 },
+    { name: 'Google Drive', url: 'https://drive.google.com', category: 'Productivity', tags: ['storage', 'files', 'cloud', 'google'], description: 'Store, share, and collaborate on files from anywhere.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 93, clicks: 3400 },
+    { name: 'WeTransfer', url: 'https://wetransfer.com', category: 'Productivity', tags: ['share', 'files', 'transfer'], description: 'Send large files simply and reliably.', badge: 'SIMPLE', featured: false, is_new: false, trending_score: 81, clicks: 990 },
+    { name: 'Speedtest', url: 'https://www.speedtest.net', category: 'Utilities', tags: ['internet', 'speed', 'network'], description: 'Test your internet connection speed and performance.', badge: 'UTILITY', featured: false, is_new: false, trending_score: 85, clicks: 1500 },
+    { name: 'VirusTotal', url: 'https://www.virustotal.com', category: 'Security', tags: ['security', 'scan', 'malware'], description: 'Analyze files and URLs for malware with multiple engines.', badge: 'TRUST', featured: false, is_new: false, trending_score: 84, clicks: 1180 },
+    { name: 'Have I Been Pwned', url: 'https://haveibeenpwned.com', category: 'Security', tags: ['security', 'breach', 'email'], description: 'Check if your email or accounts have appeared in data breaches.', badge: 'SECURE', featured: false, is_new: false, trending_score: 86, clicks: 1275 }
+  ];
+}
+
+async function seedAdminUser() {
+  const email = (process.env.ADMIN_EMAIL || 'admin@toolsfree.local').toLowerCase().trim();
+  const password = process.env.ADMIN_PASSWORD || 'ChangeMeNow123!';
+  const name = process.env.ADMIN_NAME || 'Admin';
+  const existing = await db.getUserByEmail(email);
+  if (existing) {
+    console.log('[seed] Admin user exists:', email);
+    return existing;
+  }
+  const user = await db.createUser({
+    name,
+    email,
+    password_hash: hashPassword(password),
+    role: 'admin'
+  });
+  console.log('[seed] Admin user created:', email);
+  if (!process.env.ADMIN_PASSWORD) {
+    console.log('[seed] WARNING: Using default admin password. Set ADMIN_PASSWORD in .env for production.');
+  }
+  return user;
+}
+
+async function seedToolsIfNeeded() {
+  const count = await db.countTools({});
+  if (count > 0) {
+    console.log(`[seed] Tools already present (${count}). Skipping seed.`);
+    return;
+  }
+  const seeds = seedTools();
+  for (const t of seeds) {
+    await db.createTool({ ...t, status: 'approved' });
+  }
+  console.log(`[seed] Seeded ${seeds.length} tools.`);
+}
+
+/* ----------------------------- Public API ----------------------------- */
+
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, mode: db.mode, time: new Date().toISOString() });
+});
+
+// Auth
+app.post('/api/auth/register', async (req, res) => {
+  try {
+    const name = safeStr(req.body.name, 60);
+    const email = safeStr(req.body.email, 120).toLowerCase();
+    const password = String(req.body.password || '');
+    if (name.length < 2) return res.status(400).json({ error: 'Name must be at least 2 characters.' });
+    if (!isValidEmail(email)) return res.status(400).json({ error: 'Please enter a valid email address.' });
+    if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+    const existing = await db.getUserByEmail(email);
+    if (existing) return res.status(409).json({ error: 'An account with this email already exists.' });
+    const user = await db.createUser({
+      name,
+      email,
+      password_hash: hashPassword(password),
+      role: 'user'
+    });
+    setSessionCookie(res, user.id);
+    res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+  } catch (e) {
+    console.error('Register error:', e);
+    res.status(500).json({ error: 'Could not create account.' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const email = safeStr(req.body.email, 120).toLowerCase();
+    const password = String(req.body.password || '');
+    if (!isValidEmail(email) || !password) return res.status(400).json({ error: 'Email and password are required.' });
+    const user = await db.getUserByEmail(email);
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      return res.status(401).json({ error: 'Invalid email or password.' });
+    }
+    setSessionCookie(res, user.id);
+    res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+  } catch (e) {
+    console.error('Login error:', e);
+    res.status(500).json({ error: 'Login failed.' });
+  }
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', async (req, res) => {
+  const user = await getAuthUser(req);
+  res.json({ user: user || null });
+});
+
+// Public tools
+function toolCard(t) {
+  return {
+    id: t.id,
+    name: t.name,
+    slug: t.slug,
+    url: t.url,
+    description: t.description,
+    category: t.category,
+    tags: Array.isArray(t.tags) ? t.tags : [],
+    logo: t.logo || '',
+    badge: t.badge || '',
+    featured: !!t.featured,
+    is_new: !!t.is_new,
+    trending_score: Number(t.trending_score || 0),
+    clicks: Number(t.clicks || 0),
+    created_at: t.created_at
+  };
+}
+
+app.get('/api/tools', async (req, res) => {
+  try {
+    const tools = await db.listTools({ status: 'approved' });
+    res.json({ tools: tools.map(toolCard) });
+  } catch (e) {
+    console.error('List tools error:', e);
+    res.status(500).json({ error: 'Failed to load tools.' });
+  }
+});
+
+app.get('/api/tools/:id', async (req, res) => {
+  try {
+    const tool = await db.getToolById(req.params.id);
+    if (!tool || tool.status !== 'approved') return res.status(404).json({ error: 'Tool not found.' });
+    res.json({ tool: toolCard(tool) });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load tool.' });
+  }
+});
+
+app.post('/api/tools/:id/click', async (req, res) => {
+  try {
+    const tool = await db.getToolById(req.params.id);
+    if (!tool || tool.status !== 'approved') return res.status(404).json({ error: 'Tool not found.' });
+    const clicks = await db.incrementToolClicks(tool.id);
+    res.json({ ok: true, clicks });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to track click.' });
+  }
+});
+
+// Submit tool (logged in user) - goes to pending
+app.post('/api/tools/submit', requireAuth, async (req, res) => {
+  try {
+    const name = safeStr(req.body.name, 80);
+    const url = normalizeUrl(req.body.url);
+    const description = safeStr(req.body.description, 500);
+    const category = safeStr(req.body.category, 40) || 'Other';
+    const tags = parseTags(req.body.tags);
+    if (name.length < 2) return res.status(400).json({ error: 'Tool name is required.' });
+    if (!url) return res.status(400).json({ error: 'A valid website URL is required.' });
+    if (description.length < 10) return res.status(400).json({ error: 'Please provide a short description (at least 10 characters).' });
+
+    // basic duplicate check by URL domain+path
+    const existing = (await db.listTools({})).find(t => t.url.replace(/\/$/, '') === url.replace(/\/$/, ''));
+    if (existing) return res.status(409).json({ error: 'This tool has already been submitted.' });
+
+    let logo = safeStr(req.body.logo, 1000);
+    if (logo) logo = normalizeUrl(logo) || '';
+    if (!logo) {
+      try { logo = (await scrapeLogoForUrl(url)).logo || ''; } catch { logo = ''; }
+    }
+
+    const tool = await db.createTool({
+      name, url, description, category, tags, logo,
+      badge: 'PENDING',
+      featured: false,
+      is_new: true,
+      trending_score: 50,
+      status: 'pending',
+      submitted_by: req.user.id
+    });
+    res.json({ ok: true, tool: toolCard(tool), message: 'Tool submitted for review. An admin will approve it shortly.' });
+  } catch (e) {
+    console.error('Submit tool error:', e);
+    res.status(500).json({ error: 'Could not submit tool.' });
+  }
+});
+// Reviews
+app.get('/api/tools/:id/reviews', async (req, res) => {
+  try {
+    const tool = await db.getToolById(req.params.id);
+    if (!tool || tool.status !== 'approved') return res.status(404).json({ error: 'Tool not found.' });
+    const reviews = await db.listReviewsByTool(tool.id);
+    res.json({
+      reviews: reviews.map(r => ({
+        id: r.id,
+        tool_id: r.tool_id,
+        user_name: r.user_name,
+        rating: Number(r.rating),
+        comment: r.comment,
+        helpful_count: Number(r.helpful_count || 0),
+        created_at: r.created_at,
+        verified: true
+      }))
+    });
+  } catch (e) {
+    console.error('List reviews error:', e);
+    res.status(500).json({ error: 'Failed to load reviews.' });
+  }
+});
+
+app.post('/api/tools/:id/reviews', requireAuth, async (req, res) => {
+  try {
+    const tool = await db.getToolById(req.params.id);
+    if (!tool || tool.status !== 'approved') return res.status(404).json({ error: 'Tool not found.' });
+    const rating = Number(req.body.rating);
+    const comment = safeStr(req.body.comment, 1000);
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ error: 'Rating must be between 1 and 5.' });
+    }
+    if (comment.length < 5) return res.status(400).json({ error: 'Review comment is too short.' });
+
+    // one review per user per tool (simple rule) - update if exists
+    const existing = (await db.listReviewsByTool(tool.id)).find(r => r.user_id === req.user.id);
+    if (existing) {
+      // update by delete+create for simplicity across both DBs
+      await db.deleteReview(existing.id);
+    }
+
+    const review = await db.createReview({
+      tool_id: tool.id,
+      user_id: req.user.id,
+      user_name: req.user.name,
+      rating,
+      comment
+    });
+    res.json({ ok: true, review: { ...review, verified: true } });
+  } catch (e) {
+    console.error('Create review error:', e);
+    res.status(500).json({ error: 'Could not post review.' });
+  }
+});
+
+app.post('/api/reviews/:id/helpful', requireAuth, async (req, res) => {
+  try {
+    const review = await db.getReviewById(req.params.id);
+    if (!review) return res.status(404).json({ error: 'Review not found.' });
+    const result = await db.addReviewHelpful(review.id, req.user.id);
+    res.json({ ok: true, ...result });
+  } catch (e) {
+    console.error('Helpful vote error:', e);
+    res.status(500).json({ error: 'Could not record vote.' });
+  }
+});
+
+// Pins
+app.get('/api/pins', requireAuth, async (req, res) => {
+  try {
+    const pins = await db.getUserPins(req.user.id);
+    res.json({ pins });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load pins.' });
+  }
+});
+
+app.post('/api/pins/:toolId', requireAuth, async (req, res) => {
+  try {
+    const tool = await db.getToolById(req.params.toolId);
+    if (!tool) return res.status(404).json({ error: 'Tool not found.' });
+    const result = await db.togglePin(req.user.id, tool.id);
+    const pins = await db.getUserPins(req.user.id);
+    res.json({ ok: true, ...result, pins });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to update pin.' });
+  }
+});
+
+/* ----------------------------- Admin API ----------------------------- */
+
+app.get('/api/admin/summary', requireAdmin, async (req, res) => {
+  try {
+    const stats = await db.getStats();
+    res.json({ stats });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load summary.' });
+  }
+});
+
+app.get('/api/admin/tools', requireAdmin, async (req, res) => {
+  try {
+    const tools = await db.listTools({});
+    res.json({ tools });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load tools.' });
+  }
+});
+
+app.post('/api/admin/tools', requireAdmin, async (req, res) => {
+  try {
+    const name = safeStr(req.body.name, 80);
+    const url = normalizeUrl(req.body.url);
+    const description = safeStr(req.body.description, 800);
+    const category = safeStr(req.body.category, 40) || 'Other';
+    const tags = parseTags(req.body.tags);
+    const badge = safeStr(req.body.badge, 20);
+    const featured = !!req.body.featured;
+    const is_new = !!req.body.is_new;
+    const trending_score = Math.max(0, Math.min(100, Number(req.body.trending_score || 0)));
+    let logo = safeStr(req.body.logo, 1000);
+    if (logo) logo = normalizeUrl(logo) || '';
+    if (!name || !url) return res.status(400).json({ error: 'Name and a valid URL are required.' });
+
+    if (!logo) {
+      try { logo = (await scrapeLogoForUrl(url)).logo || ''; } catch { /* ignore */ }
+    }
+
+    const tool = await db.createTool({
+      name, url, description, category, tags, logo, badge, featured, is_new, trending_score,
+      status: 'approved',
+      submitted_by: req.user.id
+    });
+    res.json({ ok: true, tool });
+  } catch (e) {
+    console.error('Admin create tool error:', e);
+    res.status(500).json({ error: 'Failed to create tool.' });
+  }
+});
+
+app.put('/api/admin/tools/:id', requireAdmin, async (req, res) => {
+  try {
+    const existing = await db.getToolById(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Tool not found.' });
+
+    const patch = {};
+    if (req.body.name !== undefined) patch.name = safeStr(req.body.name, 80);
+    if (req.body.url !== undefined) {
+      const url = normalizeUrl(req.body.url);
+      if (!url) return res.status(400).json({ error: 'Invalid URL.' });
+      patch.url = url;
+    }
+    if (req.body.description !== undefined) patch.description = safeStr(req.body.description, 800);
+    if (req.body.category !== undefined) patch.category = safeStr(req.body.category, 40) || 'Other';
+    if (req.body.tags !== undefined) patch.tags = parseTags(req.body.tags);
+    if (req.body.badge !== undefined) patch.badge = safeStr(req.body.badge, 20);
+    if (req.body.featured !== undefined) patch.featured = !!req.body.featured;
+    if (req.body.is_new !== undefined) patch.is_new = !!req.body.is_new;
+    if (req.body.status !== undefined) patch.status = safeStr(req.body.status, 20);
+    if (req.body.trending_score !== undefined) patch.trending_score = Math.max(0, Math.min(100, Number(req.body.trending_score || 0)));
+    if (req.body.logo !== undefined) {
+      const logo = safeStr(req.body.logo, 1000);
+      patch.logo = logo ? (normalizeUrl(logo) || '') : '';
+    }
+    if (req.body.slug !== undefined) patch.slug = slugify(req.body.slug);
+
+    // auto-scrape logo if explicitly requested by flag or if URL changed and logo empty
+    if (req.body.autofetch_logo) {
+      const target = patch.url || existing.url;
+      try { patch.logo = (await scrapeLogoForUrl(target)).logo || (patch.logo || existing.logo || ''); } catch { /* ignore */ }
+    }
+
+    const tool = await db.updateTool(existing.id, patch);
+    res.json({ ok: true, tool });
+  } catch (e) {
+    console.error('Admin update tool error:', e);
+    res.status(500).json({ error: 'Failed to update tool.' });
+  }
+});
+
+app.delete('/api/admin/tools/:id', requireAdmin, async (req, res) => {
+  try {
+    await db.deleteTool(req.params.id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to delete tool.' });
+  }
+});
+
+app.post('/api/admin/tools/:id/approve', requireAdmin, async (req, res) => {
+  try {
+    const tool = await db.updateTool(req.params.id, { status: 'approved', badge: 'NEW', is_new: true });
+    if (!tool) return res.status(404).json({ error: 'Tool not found.' });
+    res.json({ ok: true, tool });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to approve tool.' });
+  }
+});
+
+app.post('/api/admin/scrape-logo', requireAdmin, async (req, res) => {
+  try {
+    const url = normalizeUrl(req.body.url);
+    if (!url) return res.status(400).json({ error: 'A valid URL is required.' });
+    const result = await scrapeLogoForUrl(url);
+    res.json({ ok: true, ...result });
+  } catch (e) {
+    console.error('Scrape logo error:', e.message);
+    res.status(400).json({ error: 'Could not fetch logo from that site. You can paste a logo URL manually.' });
+  }
+});
+
+// Admin: users
+app.get('/api/admin/users', requireAdmin, async (req, res) => {
+  try {
+    const users = await db.listUsers();
+    res.json({ users });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load users.' });
+  }
+});
+
+// Admin: reviews moderation
+app.get('/api/admin/reviews', requireAdmin, async (req, res) => {
+  try {
+    // gather all reviews across tools (simple approach; fine for this scale)
+    const tools = await db.listTools({});
+    const all = [];
+    for (const t of tools) {
+      const revs = await db.listReviewsByTool(t.id);
+      for (const r of revs) all.push({ ...r, tool_name: t.name, tool_slug: t.slug });
+    }
+    all.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+    res.json({ reviews: all.slice(0, 300) });
+  } catch (e) {
+    console.error('Admin reviews error:', e);
+    res.status(500).json({ error: 'Failed to load reviews.' });
+  }
+});
+
+app.delete('/api/admin/reviews/:id', requireAdmin, async (req, res) => {
+  try {
+    await db.deleteReview(req.params.id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to delete review.' });
+  }
+});
+/* ----------------------------- SEO: sitemap + robots ----------------------------- */
+
+function getBaseUrl(req) {
+  const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = req.headers['x-forwarded-host'] || req.headers.host || `localhost:${PORT}`;
+  return `${proto}://${host}`;
+}
+
+app.get('/robots.txt', (req, res) => {
+  const base = getBaseUrl(req);
+  res.type('text/plain').send(`User-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n`);
+});
+
+app.get('/sitemap.xml', async (req, res) => {
+  try {
+    const base = getBaseUrl(req);
+    const tools = await db.listTools({ status: 'approved' });
+    const staticUrls = [
+      { loc: `${base}/`, changefreq: 'daily', priority: '1.0' },
+      { loc: `${base}/?sort=top`, changefreq: 'daily', priority: '0.8' },
+      { loc: `${base}/?sort=new`, changefreq: 'daily', priority: '0.8' }
+    ];
+    const categories = [...new Set(tools.map(t => t.category).filter(Boolean))];
+    for (const c of categories) {
+      staticUrls.push({ loc: `${base}/?category=${encodeURIComponent(c)}`, changefreq: 'weekly', priority: '0.6' });
+    }
+    const urls = [
+      ...staticUrls,
+      ...tools.map(t => ({
+        loc: `${base}/tool/${encodeURIComponent(t.slug)}`,
+        lastmod: (t.updated_at || t.created_at || nowISO()).slice(0, 10),
+        changefreq: 'weekly',
+        priority: t.featured ? '0.9' : '0.7'
+      }))
+    ];
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      urls.map(u => `  <url>\n    <loc>${escapeHtml(u.loc)}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join('\n') +
+      `\n</urlset>`;
+    res.type('application/xml').send(xml);
+  } catch (e) {
+    console.error('Sitemap error:', e);
+    res.status(500).type('text/plain').send('Could not generate sitemap');
+  }
+});
+
+/* ----------------------------- Tool detail page (SSR/meta) ----------------------------- */
+
+function renderToolPage(tool, baseUrl) {
+  const title = `${tool.name} — Tools Free`;
+  const desc = (tool.description || `Discover ${tool.name} on Tools Free.`).slice(0, 200);
+  const pageUrl = `${baseUrl}/tool/${encodeURIComponent(tool.slug)}`;
+  const logo = tool.logo || `${baseUrl}/favicon.svg`;
+  const tags = Array.isArray(tool.tags) ? tool.tags : [];
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'WebApplication',
+    name: tool.name,
+    url: tool.url,
+    applicationCategory: tool.category || 'WebApplication',
+    operatingSystem: 'Web',
+    description: tool.description || '',
+    image: logo,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }
+  };
+  const tagChips = tags.map(t => `<span class="chip">${escapeHtml(t)}</span>`).join('');
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(title)}</title>
+  <meta name="description" content="${escapeHtml(desc)}" />
+  <meta name="robots" content="index,follow" />
+  <link rel="canonical" href="${escapeHtml(pageUrl)}" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Tools Free" />
+  <meta property="og:title" content="${escapeHtml(title)}" />
+  <meta property="og:description" content="${escapeHtml(desc)}" />
+  <meta property="og:url" content="${escapeHtml(pageUrl)}" />
+  <meta property="og:image" content="${escapeHtml(logo)}" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escapeHtml(title)}" />
+  <meta name="twitter:description" content="${escapeHtml(desc)}" />
+  <meta name="twitter:image" content="${escapeHtml(logo)}" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css" />
+  <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>
+</head>
+<body class="tool-page-body">
+  <div class="page-bg"><div class="beam beam-a"></div><div class="beam beam-b"></div><div class="grid-overlay"></div></div>
+  <header class="site-header" style="position:sticky;top:0;">
+    <div class="container nav-wrap">
+      <a class="brand" href="/" aria-label="Tools Free home">
+        <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 16.9 6.2 20l1.1-6.6L2.6 8.8l6.5-.9L12 2z" fill="url(#g)"/><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7DD3FC"/><stop offset="100%" stop-color="#1D6BFF"/></linearGradient></defs></svg></span>
+        <span class="brand-name">Tools <span class="brand-accent">Free</span></span>
+      </a>
+      <nav class="nav-links">
+        <a href="/">Home</a>
+        <a href="/?sort=top">Top Apps</a>
+        <a href="/#directory">Directory</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-primary btn-small" href="/">Explore Store</a>
+      </div>
+    </div>
+  </header>
+  <main class="tool-detail-main">
+    <div class="container">
+      <a class="back-link" href="/#directory">← Back to directory</a>
+      <div class="tool-detail-card glass-card">
+        <div class="tool-detail-top">
+          <div class="tool-detail-icon" id="detailIcon">
+            <img src="${escapeHtml(logo)}" alt="${escapeHtml(tool.name)} logo" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+            <span class="logo-fallback" style="display:none;">${escapeHtml((tool.name||'?').slice(0,1).toUpperCase())}</span>
+          </div>
+          <div class="tool-detail-meta">
+            <div class="eyebrow-row"><span class="eyebrow">WEB TOOL</span>${tool.featured ? '<span class="pill pill-gold">FEATURED</span>' : ''}${tool.is_new ? '<span class="pill pill-cyan">NEW</span>' : ''}</div>
+            <h1 class="tool-detail-title">${escapeHtml(tool.name)}</h1>
+            <p class="tool-detail-desc">${escapeHtml(tool.description || '')}</p>
+            <div class="tool-detail-tags">${tagChips}</div>
+            <div class="tool-detail-stats">
+              <span class="stat-chip"><span class="stat-label">Category</span> ${escapeHtml(tool.category || 'Other')}</span>
+              <span class="stat-chip"><span class="stat-label">Clicks</span> ${Number(tool.clicks || 0).toLocaleString()}</span>
+              <span class="stat-chip"><span class="stat-label">Platform</span> Web</span>
+            </div>
+          </div>
+          <div class="tool-detail-cta">
+            <a class="btn btn-primary btn-launch" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" id="launchBtn" data-tool-id="${escapeHtml(tool.id)}">Launch Tool <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></a>
+            <p class="muted small">Opens in a new tab. Free to use.</p>
+          </div>
+        </div>
+      </div>
+      <div class="tool-detail-note glass-card">
+        <h2>About this tool</h2>
+        <p>${escapeHtml(tool.description || 'No description provided yet.')}</p>
+        <p class="muted">Listed on <a href="/" class="inline-link">Tools Free</a>, the play store for web tools. Discover more in the <a class="inline-link" href="/?category=${encodeURIComponent(tool.category || '')}">${escapeHtml(tool.category || 'directory')}</a> category.</p>
+      </div>
+    </div>
+  </main>
+  <footer class="site-footer simple-footer">
+    <div class="container footer-bottom">
+      <span>© ${new Date().getFullYear()} Tools Free. Built for the web.</span>
+      <span class="muted">A curated directory of free web tools.</span>
+    </div>
+  </footer>
+  <script>
+    (function(){
+      var btn = document.getElementById('launchBtn');
+      if(btn){
+        btn.addEventListener('click', function(){
+          var id = btn.getAttribute('data-tool-id');
+          try { navigator.sendBeacon('/api/tools/' + id + '/click', new Blob(['{}'], {type:'application/json'})); } catch(e) {
+            fetch('/api/tools/' + id + '/click', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', keepalive:true }).catch(function(){});
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+app.get('/tool/:slug', async (req, res, next) => {
+  try {
+    const tool = await db.getToolBySlug(req.params.slug);
+    if (!tool || tool.status !== 'approved') return next();
+    const base = getBaseUrl(req);
+    res.type('html').send(renderToolPage(tool, base));
+  } catch (e) {
+    console.error('Tool page error:', e);
+    next();
+  }
+});
+
+// Convenience: tool by slug (API)
+app.get('/api/tools/slug/:slug', async (req, res) => {
+  try {
+    const tool = await db.getToolBySlug(req.params.slug);
+    if (!tool || tool.status !== 'approved') return res.status(404).json({ error: 'Tool not found.' });
+    res.json({ tool: toolCard(tool) });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load tool.' });
+  }
+});
+
+/* ----------------------------- Static + fallback ----------------------------- */
+
+app.use(express.static(path.join(__dirname, 'public'), {
+  extensions: ['html'],
+  etag: true,
+  maxAge: IS_PROD ? '1h' : 0
+}));
+
+// Admin page guard (soft): serve the page; the page itself will call /api/auth/me and redirect if not admin.
+app.get('/admin', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'admin.html'));
+});
+
+// Root
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// 404 fallback for unknown API
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'Not found.' });
+});
+
+// SPA-ish fallback
+app.get('*', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+/* ----------------------------- Start ----------------------------- */
+
+async function start() {
+  await db.init();
+  await seedAdminUser();
+  await seedToolsIfNeeded();
+  app.listen(PORT, () => {
+    console.log(`[server] Tools Free running on http://localhost:${PORT} (db: ${db.mode})`);
+  });
+}
+
+start().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
+
