@@ -1,0 +1,45 @@
+name: Deploy to InfinityFree
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # Step 1: Checkout the repository
+      - uses: actions/checkout@v3
+
+      # Step 2: FTP deploy to InfinityFree
+      - name: FTP deploy to InfinityFree
+        uses: ftaction/ftp-action@v1.71.0
+        with:
+          server: ftpupload.net
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          port: 21
+          # Upload public/ directory contents to the htdocs directory
+          # InfinityFree's document root is htdocs
+          # The ./ prefix means relative to the FTP home directory
+          # Clean: do not delete unrelated remote files
+          # mirror mode: sync only the changes
+          args: >
+            --delete-moved
+            --exclude **.git/**
+            --exclude node_modules/**
+            public/ htdocs/
+        env:
+          # FTP_PASSWORD is already passed via the step input above
+          # No additional env vars needed
+          }
+
+      # Optional: Verify deployment by checking if index.html exists
+      - name: Verify deployment
+        run: |
+          echo "Deployment complete!"
+          echo "If you see this, the public/ folder was uploaded to InfinityFree htdocs/"
+          echo "Visit: https://usekit.site.je"

@@ -1,0 +1,14 @@
+RewriteEngine On
+RewriteBase /
+
+# Rewrite /admin to admin.html so the Node.js backend can serve it
+# The URL bar stays as /admin (internal rewrite)
+RewriteRule ^admin$ admin.html [L]
+
+# Protect API requests from being rewritten
+# API requests must reach the Node.js backend (Render URL via USEKIT_API_BASE)
+RewriteCond %{REQUEST_URI} ^/api/ [NC]
+RewriteRule . - [L]
+
+# Do not rewrite if the request is for an actual file (e.g., /css/, /images/)
+RewriteCond %{REQUEST_FILENAME} !-f
