@@ -812,5 +812,8 @@
   ],
   "reviews": [],
   "user_pins": [],
-  "review_votes": []
+  "review_votes": [],
+  "settings": {
+    "starter_seeded": "1"
+  }
 }

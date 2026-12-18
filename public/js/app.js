@@ -1196,12 +1196,28 @@
   }
 
   // ----------------------------- Spotlight / tilt -----------------------------
+  // One composited glow follows the pointer; cards no longer repaint a gradient
+  // on every pointermove (that was a major scroll+hover jank source).
+  let cursorGlow = null;
+  function getCursorGlow() {
+    if (cursorGlow) return cursorGlow;
+    cursorGlow = document.querySelector('.cursor-glow');
+    if (!cursorGlow) {
+      cursorGlow = document.createElement('div');
+      cursorGlow.className = 'cursor-glow';
+      cursorGlow.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(cursorGlow);
+    }
+    return cursorGlow;
+  }
+
   function initSpotlightCards(root = document) {
-    // Skip expensive per-card pointer tracking on coarse pointers / reduced-motion / perf-lite mode
+    // Skip expensive pointer tracking on coarse pointers / reduced-motion / perf-lite mode
     const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (reduce || coarse || document.documentElement.classList.contains('perf-lite')) return;
 
+    const glow = getCursorGlow();
     const cards = qsa('.spotlight-card', root);
     cards.forEach(card => {
       if (card.dataset.spotlightBound === '1') return;
@@ -1214,18 +1230,23 @@
 
       const update = () => {
         raf = 0;
-        if (!active || !rect) return;
-        const x = px - rect.left;
-        const y = py - rect.top;
-        card.style.setProperty('--mx', x.toFixed(1) + 'px');
-        card.style.setProperty('--my', y.toFixed(1) + 'px');
-        // subtle tilt (kept small to avoid layout/paint jank)
-        const rx = ((y / rect.height) - 0.5) * -3;
-        const ry = ((x / rect.width) - 0.5) * 3;
-        card.style.transform = 'perspective(900px) rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg) translate3d(0,-2px,0)';
+        if (!active) return;
+        // transform-only movement: no layout reads and no gradient repaint.
+        glow.style.transform = 'translate3d(' + px + 'px,' + py + 'px,0)';
+        if (rect) {
+          const rx = (((py - rect.top) / rect.height) - 0.5) * -3;
+          const ry = (((px - rect.left) / rect.width) - 0.5) * 3;
+          card.style.transform = 'perspective(900px) rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg) translate3d(0,-2px,0)';
+        }
       };
 
-      const onEnter = () => { active = true; rect = card.getBoundingClientRect(); };
+      const onEnter = (e) => {
+        active = true;
+        px = e.clientX; py = e.clientY;
+        rect = card.getBoundingClientRect(); // one read per enter, never per move
+        glow.classList.add('show');
+        if (!raf) raf = requestAnimationFrame(update);
+      };
       const onMove = (e) => {
         if (!active) return;
         px = e.clientX; py = e.clientY;
@@ -1235,9 +1256,8 @@
         active = false;
         if (raf) { cancelAnimationFrame(raf); raf = 0; }
         rect = null;
+        glow.classList.remove('show');
         card.style.transform = '';
-        card.style.removeProperty('--mx');
-        card.style.removeProperty('--my');
       };
 
       card.addEventListener('pointerenter', onEnter);
@@ -1326,6 +1346,10 @@
     else lite = !!(prefersReduced || (coarse && small) || lowMemory); // auto
     root.classList.toggle('perf-lite', lite);
     root.dataset.perfMode = mode;
+    if (lite) {
+      const glow = document.querySelector('.cursor-glow');
+      if (glow) glow.classList.remove('show');
+    }
     const badge = $('fpsBadge');
     if (badge) {
       badge.title = lite ? 'Performance mode: Smooth (click to switch)' : 'Performance mode: Quality (click to switch)';
@@ -1398,9 +1422,15 @@
       lastSample = now;
       sampleFps(500).then((fps) => { sampling = false; paintFps(fps); });
     };
-    ['scroll', 'pointermove', 'keydown'].forEach((evt) => {
+    // Never sample during active scrolling — only after the scroll settles.
+    ['pointermove', 'keydown'].forEach((evt) => {
       window.addEventListener(evt, onActivity, { passive: true });
     });
+    let scrollIdle = 0;
+    window.addEventListener('scroll', () => {
+      clearTimeout(scrollIdle);
+      scrollIdle = setTimeout(() => { lastSample = 0; onActivity(); }, 700);
+    }, { passive: true });
   }
   // ----------------------------- Submit tool -----------------------------
   async function handleSubmitTool(e) {
@@ -1439,12 +1469,29 @@
   // ----------------------------- Navigation / UI wiring -----------------------------
   function initHeader() {
     const header = $('siteHeader');
+    const backToTop = $('backToTop');
+    let scrollRaf = 0;
+    let idleTimer = 0;
+    let wasScrolled = null;
+    let wasBackTop = null;
+
+    const applyScrollState = () => {
+      scrollRaf = 0;
+      const y = window.scrollY;
+      const scrolled = y > 10;
+      const showTop = y > 600;
+      // Only touch the DOM when the state actually changed.
+      if (scrolled !== wasScrolled) { header.classList.toggle('scrolled', scrolled); wasScrolled = scrolled; }
+      if (showTop !== wasBackTop) { backToTop.classList.toggle('show', showTop); wasBackTop = showTop; }
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => document.body.classList.remove('is-scrolling'), 140);
+    };
     const onScroll = () => {
-      header.classList.toggle('scrolled', window.scrollY > 10);
-      $('backToTop').classList.toggle('show', window.scrollY > 600);
+      document.body.classList.add('is-scrolling');
+      if (!scrollRaf) scrollRaf = requestAnimationFrame(applyScrollState);
     };
     window.addEventListener('scroll', onScroll, { passive: true });
-    onScroll();
+    applyScrollState();
 
     // mobile nav
     const toggle = $('mobileNavToggle');
@@ -1599,6 +1646,16 @@
     // Starfield is now a static CSS radial-gradient (zero DOM nodes, zero animation cost).
   }
 
+  // Pause hero float animations once the hero leaves the viewport.
+  function initHeroVisibility() {
+    const hero = $('heroSection');
+    if (!hero || !('IntersectionObserver' in window)) return;
+    const io = new IntersectionObserver((entries) => {
+      document.body.classList.toggle('hero-offscreen', !entries[0].isIntersecting);
+    }, { rootMargin: '0px 0px -15% 0px', threshold: 0 });
+    io.observe(hero);
+  }
+
   function setFooterYear() {
     const el = $('footerYear');
     if (el) el.textContent = String(new Date().getFullYear());
@@ -1608,6 +1665,7 @@
   async function init() {
     setFooterYear();
     initHeroStars();
+    initHeroVisibility();
     initHeader();
     initControls();
     initModals();

@@ -211,24 +211,18 @@ table {
   transform: rotate(-18deg);
 }
 
+/* Lightweight static grid: no mask-image, no blend mode, no repaint on scroll. */
 .grid-overlay {
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(125, 211, 252, 0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(125, 211, 252, 0.025) 1px, transparent 1px);
+    linear-gradient(rgba(125, 211, 252, 0.022) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(125, 211, 252, 0.022) 1px, transparent 1px);
   background-size: 56px 56px;
-  mask-image: radial-gradient(ellipse 70% 60% at 50% 20%, black 0%, transparent 100%);
-  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 20%, black 0%, transparent 100%);
 }
 
-.noise {
-  position: absolute;
-  inset: 0;
-  opacity: 0.035;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  mix-blend-mode: overlay;
-}
+/* SVG turbulence + mix-blend-mode on a full-screen fixed layer was a major scroll-jank source. */
+.noise { display: none; }
 
 /* Static starfield: pure radial-gradients, zero animations / zero blur cost. */
 .stars {
@@ -651,8 +645,17 @@ table {
 }
 .float-obj {
   position: absolute;
-  filter: drop-shadow(0 20px 35px rgba(0,0,0,0.35));
-  will-change: transform;
+  /* No drop-shadow filter: it forced a filter repaint every animation frame. */
+  contain: paint;
+}
+.float-obj::after {
+  content: '';
+  position: absolute;
+  left: 15%; right: 15%; bottom: -14px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(0,0,0,0.38), transparent 70%);
+  pointer-events: none;
 }
 .float-obj svg {
   width: 100%;
@@ -2910,3 +2913,59 @@ select.input option { background: #0A1430; color: #EEF4FF; }
     scroll-behavior: auto !important;
   }
 }
+
+/* ===================== Advanced scroll performance ===================== */
+/* Skip layout + paint for sections far outside the viewport. The `auto` keyword
+   remembers the last real size, so the scrollbar stays stable. */
+.section.bento-strip-section,
+.section.top-apps-section,
+.section.directory-section,
+.section.recently-section,
+.section.submit-section,
+.section.faq-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 720px;
+}
+.tool-card,
+.recent-card,
+.top-app-card,
+.featured-app-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 228px;
+}
+
+/* ONE composited glow follows the pointer instead of repainting a radial-gradient
+   background on every card on every pointermove. */
+.cursor-glow {
+  position: fixed;
+  top: 0; left: 0;
+  width: 320px; height: 320px;
+  margin-left: -160px; margin-top: -160px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(125, 211, 252, 0.16), rgba(29, 107, 255, 0.06) 45%, transparent 70%);
+  pointer-events: none;
+  z-index: 60;
+  opacity: 0;
+  transform: translate3d(-9999px, -9999px, 0);
+  transition: opacity 160ms ease;
+  will-change: transform, opacity;
+}
+.cursor-glow.show { opacity: 1; }
+.spotlight-card::after { display: none !important; }
+
+/* Permanent will-change on every card wastes GPU memory; promote only on hover. */
+.tool-card { will-change: auto; }
+.tool-card:hover,
+.tool-card:focus-within { will-change: transform; }
+
+/* Decorative infinite animations pause while scrolling or when the hero is offscreen. */
+body.is-scrolling .float-obj,
+body.is-scrolling .pulse-dot,
+body.is-scrolling .pulse-dot::after,
+body.hero-offscreen .float-obj {
+  animation-play-state: paused !important;
+}
+body.is-scrolling .cursor-glow { opacity: 0 !important; }
+
+/* Wheel/touch scrolling should never be interpolating; nav links still request smooth explicitly. */
+html { scroll-behavior: auto; }
