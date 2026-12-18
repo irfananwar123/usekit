@@ -613,6 +613,7 @@
   function renderAll() {
     renderCategoryPills();
     renderTagBar();
+    renderMyToolsTab();
     renderQuickFilters();
     renderActiveFilters();
     renderStats();
@@ -724,6 +725,56 @@
       <button class="tag-chip ${state.tag.toLowerCase() === tag.toLowerCase() ? 'active' : ''}" data-tag="${escapeHtml(tag)}">#${escapeHtml(tag)}</button>
     `).join('');
     qsa('[data-tag]', wrap).forEach(btn => btn.addEventListener('click', () => setTag(btn.dataset.tag)));
+  }
+
+  // ----------------------------- My Tools Tab -----------------------------
+  function renderMyToolsTab() {
+    if (!state.user || state.user.role !== 'admin') return '';
+    const myToolsCount = state.tools.filter(t => t.submitted_by === state.user.id).length;
+    return `
+      <div class="filter-chip ${state.filter === 'my' ? 'active' : ''}" id="myToolsTab" data-filter="my">
+        My Tools <span class="count">${myToolsCount}</span>
+      </div>
+    `;
+  }
+
+  function setMyToolsFilter() {
+    state.filter = 'my';
+    applyFilters();
+    syncUrlState();
+    // Update active state
+    qsa('.filter-chip').forEach(chip => {
+      if (chip.id === 'myToolsTab') {
+        chip.classList.add('active');
+      } else {
+        chip.classList.remove('active');
+      }
+    });
+  }
+
+  function renderAdminToolsRecommendations() {
+    if (!state.user || state.user.role !== 'admin') return;
+    const myTools = state.tools
+      .filter(t => t.submitted_by === state.user.id)
+      .sort((a, b) => (b.clicks || 0) - (a.clicks || 0) || (b.trending_score || 0) - (a.trending_score || 0))
+      .slice(0, 6);
+    if (myTools.length === 0) return;
+    const recommendationsHtml = myTools.map(tool => `
+      <article class="recent-card glass-card spotlight-card" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)} details">
+        ${iconMarkup(tool, 'recent-icon')}
+        <div class="recent-info">
+          <div class="recent-name">${escapeHtml(tool.name)}</div>
+          <div class="recent-meta">${escapeHtml(tool.category)}</div>
+        </div>
+        <span class="arrow-link" aria-hidden="true" style="margin-left:auto;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+      </article>
+    `).join('');
+    const rail = $('recentRail');
+    if (rail) {
+      rail.innerHTML = recommendationsHtml;
+      attachLogoFallbacks(rail);
+      bindToolCards(rail);
+    }
   }
 
   function renderQuickFilters() {

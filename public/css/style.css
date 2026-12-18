@@ -22,6 +22,19 @@
   --white: #FFFFFF;
   --gold: #F6C76E;
 
+  /* Premium accents */
+  --accent: #E94560;
+  --accent-hover: #D23F57;
+  --accent-gradient: linear-gradient(135deg, #E94560, #FF6B6B);
+  --premium-bg: linear-gradient(135deg, #0A0F26 0%, #060D1F 100%);
+  --premium-card: rgba(10, 15, 38, 0.8);
+  --premium-border: rgba(233, 69, 96, 0.3);
+
+  /* My Tools tab */
+  --filter-chip-height: 36px;
+  --filter-chip-radius: 20px;
+  --filter-chip-font-size: 0.85rem;
+
   /* Glass */
   --glass-bg: rgba(9, 17, 38, 0.96);
   --glass-bg-strong: rgba(9, 17, 38, 0.98);
