@@ -1,9 +1,9 @@
-﻿/**
- * db.js - Database layer for UseKit
- * - Uses PostgreSQL (pg) when DATABASE_URL is set (Render/production)
- * - Falls back to a persistent local JSON file when DATABASE_URL is not set
- *
- * Both backends expose the same async API used by server.js.
+﻿/** 
+ * db.js - Database layer for UseKit 
+ * - Uses PostgreSQL (pg) when DATABASE_URL is set (Render/production) 
+ * - Falls back to a persistent local JSON file when DATABASE_URL is not set 
+ * 
+ * Both backends expose the same async API used by server.js. 
  */
 
 const fs = require('fs');
@@ -102,54 +102,49 @@ async function initPg() {
   });
   // Simple connectivity check
   await pgQuery('SELECT 1');
-  await pgQuery(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'user',
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
+  await pgQuery(`CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'user',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
   `);
-  await pgQuery(`
-    CREATE TABLE IF NOT EXISTS tools (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      slug TEXT NOT NULL UNIQUE,
-      description TEXT,
-      category TEXT DEFAULT 'Other',
-      badge TEXT DEFAULT NULL,
-      featured BOOLEAN DEFAULT false,
-      is_new BOOLEAN DEFAULT false,
-      status TEXT DEFAULT 'active'
-    );
+  await pgQuery(`CREATE TABLE IF NOT EXISTS tools (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL UNIQUE,
+    description TEXT,
+    category TEXT DEFAULT 'Other',
+    badge TEXT DEFAULT NULL,
+    featured BOOLEAN DEFAULT false,
+    is_new BOOLEAN DEFAULT false,
+    status TEXT DEFAULT 'active'
+  );
   `);
-  await pgQuery(`
-    CREATE TABLE IF NOT EXISTS reviews (
-      id SERIAL PRIMARY KEY,
-      tool_id TEXT REFERENCES tools(id) ON DELETE CASCADE,
-      user_id TEXT,
-      user_name TEXT,
-      rating INTEGER CHECK (rating >= 1 AND rating <= 5),
-      comment TEXT,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    );
+  await pgQuery(`CREATE TABLE IF NOT EXISTS reviews (
+    id SERIAL PRIMARY KEY,
+    tool_id TEXT REFERENCES tools(id) ON DELETE CASCADE,
+    user_id TEXT,
+    user_name TEXT,
+    rating INTEGER CHECK (rating >= 1 AND rating <= 5),
+    comment TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  );
   `);
-  await pgQuery(`
-    CREATE TABLE IF NOT EXISTS user_pins (
-      user_id TEXT,
-      tool_id TEXT,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      PRIMARY KEY (user_id, tool_id)
-    );
+  await pgQuery(`CREATE TABLE IF NOT EXISTS user_pins (
+    user_id TEXT,
+    tool_id TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (user_id, tool_id)
+  );
   `);
-  await pgQuery(`
-    CREATE TABLE IF NOT EXISTS review_votes (
-      user_id TEXT,
-      review_id INTEGER,
-      PRIMARY KEY (user_id, review_id)
-    );
+  await pgQuery(`CREATE TABLE IF NOT EXISTS review_votes (
+    user_id TEXT,
+    review_id INTEGER,
+    PRIMARY KEY (user_id, review_id)
+  );
   `);
   // Ensure FK cascades exist for older DBs (best-effort; explicit deletes also enforce correctness)
   const cascadeFixes = [
@@ -160,8 +155,7 @@ async function initPg() {
   for (const f of cascadeFixes) {
     try {
       await pgQuery(`ALTER TABLE ${f.table} DROP CONSTRAINT IF EXISTS ${f.constraint}`);
-      await pgQuery(`ALTER TABLE ${f.table} ADD CONSTRAINT ${f.constraint} FOREIGN KEY (${f.col}) REFERENCES ${f.ref} ON DELETE 
-    `);
+      await pgQuery(`ALTER TABLE ${f.table} ADD CONSTRAINT ${f.constraint} FOREIGN KEY (${f.col}) REFERENCES ${f.ref} ON DELETE `);
     } catch (e) { /* best-effort */ }
   }
 }
@@ -363,11 +357,7 @@ async function deleteToolsBulk({ ids = [], mode } = {}) {
 
 async function getToolPage(id) {
   if (USE_PG) {
-    const { rows } = await pgQuery(`
-      SELECT t.id, t.name, t.slug, t.description, t.category, t.badge, t.featured, t.is_new, t.status, t.created_at
-      FROM tools t
-      WHERE t.id = $1 AND t.status != 'deleted'
-    `, [id]);
+    const { rows } = await pgQuery(`SELECT t.id, t.name, t.slug, t.description, t.category, t.badge, t.featured, t.is_new, t.status, t.created_at FROM tools t WHERE t.id = $1 AND t.status != 'deleted'`, [id]);
     return rows[0];
   }
   const db = readJsonDb();
@@ -425,6 +415,8 @@ async function incrementToolClicks(id) {
   return tool.clicks;
 }
 
+/* ----------------------------- Statistics ----------------------------- */
+
 async function getStats() {
   if (USE_PG) {
     const { rows } = await pgQuery(`SELECT COUNT(*) as total, COUNT(CASE WHEN status = 'active' THEN 1 END) as active, COUNT(CASE WHEN status = 'deleted' THEN 1 END) as deleted FROM tools`);
@@ -438,6 +430,8 @@ async function getStats() {
   };
 }
 
+/* ----------------------------- User Functions ----------------------------- */
+
 async function listUsers() {
   if (USE_PG) {
     const { rows } = await pgQuery('SELECT id, name, email, role, created_at FROM users');
@@ -447,25 +441,196 @@ async function listUsers() {
   return db.users;
 }
 
-async function listToolsAPI(filter = {}) {
+async function getUserById(id) {
+  if (USE_PG) {
+    const { rows } = await pgQuery('SELECT id, name, email, role, created_at FROM users WHERE id = $1', [id]);
+    return rows[0];
+  }
+  const db = readJsonDb();
+  return db.users.find(u => u.id === id);
+}
+
+async function getUserByEmail(email) {
+  if (USE_PG) {
+    const { rows } = await pgQuery('SELECT id, name, email, role, created_at FROM users WHERE email = $1', [email]);
+    return rows[0];
+  }
+  const db = readJsonDb();
+  return db.users.find(u => u.email === email);
+}
+
+async function createUser(userData) {
   if (USE_PG) {
     const { rows } = await pgQuery(
-      `SELECT id, name, slug, description, category, badge, featured, is_new, status, created_at FROM tools WHERE status != 'deleted' ${filter.status ? 'AND status = $1' : ''} ${filter.category ? 'AND category = $2' : ''} ORDER BY created_at DESC LIMIT 50 OFFSET ${filter.offset || 0}`,
-      filter.status ? [filter.status] : [filter.category || '']
+      `INSERT INTO users (name, email, password_hash, role, created_at) VALUES ($1, $2, $3, $4, NOW())`,
+      [userData.name, userData.email, userData.password_hash, userData.role]
     );
+    return rows[0];
+  }
+  const db = readJsonDb();
+  const user = {
+    id: crypto.randomBytes(10).toString('hex'),
+    name: userData.name,
+    email: userData.email,
+    password_hash: userData.password_hash,
+    role: userData.role,
+    created_at: nowISO()
+  };
+  db.users.push(user);
+  writeJsonDb(db);
+  return user;
+}
+
+/* ----------------------------- Settings Functions ----------------------------- */
+
+async function getSetting(id) {
+  if (USE_PG) {
+    const { rows } = await pgQuery('SELECT value FROM settings WHERE key = $1', [id]);
+    return rows[0];
+  }
+  const db = readJsonDb();
+  return db.settings[id];
+}
+
+async function setSetting(id, value) {
+  if (USE_PG) {
+    await pgQuery('UPDATE settings SET value = $1, updated_at = NOW() WHERE key = $2', [value, id]);
+  } else {
+    const db = readJsonDb();
+    db.settings[id] = value;
+    writeJsonDb(db);
+  }
+}
+
+/* ----------------------------- Reviews Functions ----------------------------- */
+
+async function listReviewsByTool(id) {
+  if (USE_PG) {
+    const { rows } = await pgQuery(`SELECT * FROM reviews WHERE tool_id = $1`, [id]);
     return rows;
   }
   const db = readJsonDb();
-  let results = db.tools.filter(t => t.status !== 'deleted');
-  if (filter.status) results = results.filter(t => t.status === filter.status);
-  if (filter.category) results = results.filter(t => t.category === filter.category);
-  return results.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  return db.reviews.filter(r => r.tool_id === id);
+}
+
+async function createReview(reviewData) {
+  if (USE_PG) {
+    const { rows } = await pgQuery(
+      `INSERT INTO reviews (tool_id, user_id, user_name, rating, comment, created_at) VALUES ($1, $2, $3, $4, $5, NOW())`,
+      [reviewData.tool_id, reviewData.user_id, reviewData.user_name, reviewData.rating, reviewData.comment]
+    );
+    return rows[0];
+  }
+  const db = readJsonDb();
+  const review = {
+    id: crypto.randomBytes(10).toString('hex'),
+    tool_id: reviewData.tool_id,
+    user_id: reviewData.user_id,
+    user_name: reviewData.user_name,
+    rating: reviewData.rating,
+    comment: reviewData.comment,
+    created_at: nowISO()
+  };
+  db.reviews.push(review);
+  writeJsonDb(db);
+  return review;
+}
+
+async function addReviewHelpful(reviewId, userId) {
+  if (USE_PG) {
+    await pgQuery('BEGIN');
+    try {
+      // Check if already voted
+      const { rows: existing } = await pgQuery('SELECT user_id FROM review_votes WHERE review_id = $1', [reviewId]);
+      if (existing.some(v => v.user_id === userId)) {
+        // Already voted, toggle off
+        await pgQuery('DELETE FROM review_votes WHERE review_id = $1 AND user_id = $2', [reviewId, userId]);
+        // Decrement helpful_count
+        await pgQuery('UPDATE reviews SET helpful_count = GREATEST(0, helpful_count - 1) WHERE id = $1', [reviewId]);
+        await pgQuery('COMMIT');
+        return { helpful: false, helpful_count: null };
+      } else {
+        // New vote
+        await pgQuery('INSERT INTO review_votes (user_id, review_id) VALUES ($1, $2)', [userId, reviewId]);
+        // Increment helpful_count
+        await pgQuery('UPDATE reviews SET helpful_count = helpful_count + 1 WHERE id = $1', [reviewId]);
+        await pgQuery('COMMIT');
+        return { helpful: true, helpful_count: null };
+      }
+    } catch (e) {
+      try { await pgQuery('ROLLBACK'); } catch { }
+      throw e;
+    }
+  }
+  const db = readJsonDb();
+  const review = db.reviews.find(r => r.id === reviewId);
+  if (!review) return null;
+  if (review.helpful_users && review.helpful_users.includes(userId)) {
+    // Already voted, remove vote
+    review.helpful_users = review.helpful_users.filter(u => u !== userId);
+    // Decrement helpful_count
+    if (review.helpful_count > 0) review.helpful_count--;
+  } else {
+    // New vote
+    review.helpful_users = review.helpful_users || [];
+    review.helpful_users.push(userId);
+    review.helpful_count = (review.helpful_count || 0) + 1;
+  }
+  writeJsonDb(db);
+  return { helpful: true, helpful_count: review.helpful_count };
+}
+
+/* ----------------------------- User Pins ----------------------------- */
+
+async function getUserPins(userId) {
+  if (USE_PG) {
+    const { rows } = await pgQuery('SELECT tool_id FROM user_pins WHERE user_id = $1', [userId]);
+    return rows.map(r => r.tool_id);
+  }
+  const db = readJsonDb();
+  return db.user_pins.filter(p => p.user_id === userId).map(p => p.tool_id);
+}
+
+async function togglePin(userId, toolId) {
+  if (USE_PG) {
+    await pgQuery('BEGIN');
+    try {
+      // Check if already pinned
+      const { rows: existing } = await pgQuery('SELECT user_id FROM user_pins WHERE user_id = $1 AND tool_id = $2', [userId, toolId]);
+      if (existing.length > 0) {
+        // Already pinned, remove
+        await pgQuery('DELETE FROM user_pins WHERE user_id = $1 AND tool_id = $2', [userId, toolId]);
+        await pgQuery('COMMIT');
+        return { pinned: false };
+      } else {
+        // Not pinned, add
+        await pgQuery('INSERT INTO user_pins (user_id, tool_id, created_at) VALUES ($1, $2, NOW())', [userId, toolId]);
+        await pgQuery('COMMIT');
+        return { pinned: true };
+      }
+    } catch (e) {
+      try { await pgQuery('ROLLBACK'); } catch { }
+      throw e;
+    }
+  }
+  const db = readJsonDb();
+  var existing = db.user_pins.find(p => p.user_id === userId && p.tool_id === toolId);
+  if (existing) {
+    db.user_pins = db.user_pins.filter(p => !(p.user_id === userId && p.tool_id === toolId));
+    writeJsonDb(db);
+    return { pinned: false };
+  } else {
+    db.user_pins.push({ user_id: userId, tool_id: toolId, created_at: nowISO() });
+    writeJsonDb(db);
+    return { pinned: true };
+  }
 }
 
 /* ----------------------------- Module Exports ----------------------------- */
 
 module.exports = {
   nowISO,
+  init: initPg,
   getTools,
   listTools,
   getToolById,
@@ -479,7 +644,6 @@ module.exports = {
   incrementToolClicks,
   getStats,
   listUsers,
-  listTools,
   getUserById,
   getUserByEmail,
   createUser,
