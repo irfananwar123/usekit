@@ -17,6 +17,12 @@ const USE_PG = !!process.env.DATABASE_URL;
 
 let pgPool = null;
 
+function ensureDataDir() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
 function nowISO() {
   return new Date().toISOString();
 }
@@ -430,6 +436,23 @@ async function getStats() {
   };
 }
 
+/* ----------------------------- Tool Count ----------------------------- */
+
+async function countTools(filter = {}) {
+  if (USE_PG) {
+    const { rows } = await pgQuery(
+      `SELECT COUNT(*) as total FROM tools WHERE status != 'deleted' ${filter.status ? 'AND status = $1' : ''} ${filter.category ? 'AND category = $2' : ''}`,
+      filter.status ? [filter.status] : [filter.category || '']
+    );
+    return rows[0].total;
+  }
+  const db = readJsonDb();
+  let results = db.tools.filter(t => t.status !== 'deleted');
+  if (filter.status) results = results.filter(t => t.status === filter.status);
+  if (filter.category) results = results.filter(t => t.category === filter.category);
+  return results.length;
+}
+
 /* ----------------------------- User Functions ----------------------------- */
 
 async function listUsers() {
@@ -643,6 +666,7 @@ module.exports = {
     setToolStatus,
     incrementToolClicks,
     getStats,
+    countTools,
     listUsers,
     getUserById,
     getUserByEmail,
