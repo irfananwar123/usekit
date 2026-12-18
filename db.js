@@ -440,11 +440,20 @@ async function getStats() {
 
 async function countTools(filter = {}) {
   if (USE_PG) {
-    const { rows } = await pgQuery(
-      `SELECT COUNT(*) as total FROM tools WHERE status != 'deleted' ${filter.status ? 'AND status = $1' : ''} ${filter.category ? 'AND category = $2' : ''}`,
-      filter.status ? [filter.status] : [filter.category || '']
-    );
-    return rows[0].total;
+    let sql = `SELECT COUNT(*) as total FROM tools WHERE status != 'deleted'`;
+    let params = [];
+
+    if (filter.status) {
+      sql += ` AND status = $${params.length + 1}`;
+      params.push(filter.status);
+    }
+    if (filter.category) {
+      sql += ` AND category = $${params.length + 1}`;
+      params.push(filter.category);
+    }
+
+    const { rows } = await pgQuery(sql, params);
+    return Number(rows[0].total);
   }
   const db = readJsonDb();
   let results = db.tools.filter(t => t.status !== 'deleted');
