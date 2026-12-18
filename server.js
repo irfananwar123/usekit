@@ -1,4 +1,4 @@
-﻿/**
+/**
  * server.js - UseKit (Web Tools Store)
  * Express backend: static frontend, auth, tools API, reviews, pins, admin, sitemap/robots, tool pages.
  */
@@ -252,7 +252,7 @@ function seedTools() {
     { name: 'ChatGPT', url: 'https://chatgpt.com', category: 'AI', tags: ['chat', 'writing', 'coding', 'assistant'], description: 'Conversational AI assistant for writing, coding, brainstorming, and everyday problem solving.', badge: 'TOP', featured: true, is_new: false, trending_score: 99, clicks: 2840 },
     { name: 'Claude', url: 'https://claude.ai', category: 'AI', tags: ['chat', 'writing', 'reasoning', 'assistant'], description: 'A thoughtful AI assistant by Anthropic for analysis, writing, and coding.', badge: 'HOT', featured: true, is_new: false, trending_score: 96, clicks: 2210 },
     { name: 'Perplexity', url: 'https://www.perplexity.ai', category: 'AI', tags: ['search', 'research', 'answers'], description: 'AI-powered answer engine that searches the web and cites sources.', badge: 'TRENDING', featured: false, is_new: true, trending_score: 93, clicks: 1670 },
-    { name: 'Gemini', url: 'https://gemini.google.com', category: 'AI', tags: ['chat', 'google', 'multimodal'], description: 'Googleâ€™s AI assistant for writing, planning, learning, and creative tasks.', badge: 'POPULAR', featured: false, is_new: false, trending_score: 91, clicks: 1980 },
+    { name: 'Gemini', url: 'https://gemini.google.com', category: 'AI', tags: ['chat', 'google', 'multimodal'], description: 'Google™s AI assistant for writing, planning, learning, and creative tasks.', badge: 'POPULAR', featured: false, is_new: false, trending_score: 91, clicks: 1980 },
     { name: 'Canva', url: 'https://www.canva.com', category: 'Design', tags: ['design', 'templates', 'social', 'graphics'], description: 'Design anything with templates for social posts, presentations, logos, and more.', badge: 'TOP', featured: true, is_new: false, trending_score: 95, clicks: 3120 },
     { name: 'Figma', url: 'https://www.figma.com', category: 'Design', tags: ['ui', 'design', 'collaboration', 'prototype'], description: 'Collaborative interface design tool for teams building products.', badge: 'PRO', featured: false, is_new: false, trending_score: 92, clicks: 2540 },
     { name: 'Photopea', url: 'https://www.photopea.com', category: 'Design', tags: ['photo', 'editor', 'psd', 'free'], description: 'Advanced browser-based photo editor compatible with PSD, XD, and Sketch files.', badge: 'FREE', featured: false, is_new: false, trending_score: 88, clicks: 1890 },
@@ -261,7 +261,7 @@ function seedTools() {
     { name: 'TinyWow', url: 'https://tinywow.com', category: 'Productivity', tags: ['pdf', 'convert', 'files', 'utilities'], description: 'Free tools for PDF, images, video, writing, and file conversions.', badge: 'HANDY', featured: false, is_new: false, trending_score: 84, clicks: 1430 },
     { name: 'Zapier', url: 'https://zapier.com', category: 'Productivity', tags: ['automation', 'integrations', 'workflow'], description: 'Automate workflows by connecting your favorite apps without code.', badge: 'PRO', featured: false, is_new: false, trending_score: 87, clicks: 1320 },
     { name: 'Trello', url: 'https://trello.com', category: 'Productivity', tags: ['kanban', 'tasks', 'projects'], description: 'Visual project management with boards, lists, and cards.', badge: 'TEAM', featured: false, is_new: false, trending_score: 82, clicks: 1210 },
-    { name: 'GitHub', url: 'https://github.com', category: 'Development', tags: ['code', 'git', 'repos', 'collaboration'], description: 'Host, review, and ship code with the worldâ€™s leading developer platform.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 97, clicks: 4200 },
+    { name: 'GitHub', url: 'https://github.com', category: 'Development', tags: ['code', 'git', 'repos', 'collaboration'], description: 'Host, review, and ship code with the world™s leading developer platform.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 97, clicks: 4200 },
     { name: 'CodePen', url: 'https://codepen.io', category: 'Development', tags: ['frontend', 'playground', 'css', 'js'], description: 'Social development environment for front-end designers and developers.', badge: 'DEV', featured: false, is_new: false, trending_score: 85, clicks: 1560 },
     { name: 'JSFiddle', url: 'https://jsfiddle.net', category: 'Development', tags: ['playground', 'js', 'html', 'css'], description: 'Test and share JavaScript, CSS, and HTML code snippets online.', badge: 'CLASSIC', featured: false, is_new: false, trending_score: 74, clicks: 860 },
     { name: 'Regex101', url: 'https://regex101.com', category: 'Development', tags: ['regex', 'testing', 'debug'], description: 'Build, test, and debug regular expressions with real-time explanations.', badge: 'DEV', featured: false, is_new: false, trending_score: 83, clicks: 990 },
@@ -314,15 +314,23 @@ async function seedToolsIfNeeded() {
     console.log('[seed] SEED_TOOLS=false, skipping default tool seeding.');
     return;
   }
+  // Only seed once ever. If admin deleted all tools, do NOT re-seed.
+  const alreadySeeded = await db.getSetting('starter_seeded');
+  if (alreadySeeded === '1') {
+    console.log('[seed] Starter tools were already seeded before. Skipping.');
+    return;
+  }
   const count = await db.countTools({});
   if (count > 0) {
-    console.log(`[seed] Tools already present (${count}). Skipping seed.`);
+    await db.setSetting('starter_seeded', '1');
+    console.log(`[seed] Tools already present (${count}). Marked starter_seeded and skipping.`);
     return;
   }
   const seeds = seedTools();
   for (const t of seeds) {
     await db.createTool({ ...t, status: 'approved' });
   }
+  await db.setSetting('starter_seeded', '1');
   console.log(`[seed] Seeded ${seeds.length} tools.`);
 }
 
@@ -655,10 +663,27 @@ app.put('/api/admin/tools/:id', requireAdmin, async (req, res) => {
 
 app.delete('/api/admin/tools/:id', requireAdmin, async (req, res) => {
   try {
-    await db.deleteTool(req.params.id);
-    res.json({ ok: true });
+    const result = await db.deleteTool(req.params.id);
+    res.json({ ok: true, ...(result || {}) });
   } catch (e) {
-    res.status(500).json({ error: 'Failed to delete tool.' });
+    console.error('Admin delete tool error:', e);
+    res.status(500).json({ error: e.message || 'Failed to delete tool.' });
+  }
+});
+
+// Bulk delete tools: { ids: [...] } or { mode: 'all' }
+app.post('/api/admin/tools/bulk-delete', requireAdmin, async (req, res) => {
+  try {
+    const mode = req.body && req.body.mode === 'all' ? 'all' : undefined;
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    if (mode !== 'all' && ids.length === 0) {
+      return res.status(400).json({ error: 'Select at least one tool to delete.' });
+    }
+    const result = await db.deleteToolsBulk({ ids, mode });
+    res.json({ ok: true, ...(result || {}) });
+  } catch (e) {
+    console.error('Admin bulk delete error:', e);
+    res.status(500).json({ error: e.message || 'Failed to delete tools.' });
   }
 });
 
@@ -769,7 +794,7 @@ app.get('/sitemap.xml', async (req, res) => {
 /* ----------------------------- Tool detail page (SSR/meta) ----------------------------- */
 
 function renderToolPage(tool, baseUrl) {
-  const title = `${tool.name} â€” UseKit`;
+  const title = `${tool.name} — UseKit`;
   const desc = (tool.description || `Discover ${tool.name} on UseKit.`).slice(0, 200);
   const pageUrl = `${baseUrl}/tool/${encodeURIComponent(tool.slug)}`;
   const logo = tool.logo || `${baseUrl}/favicon.svg`;
@@ -831,11 +856,11 @@ function renderToolPage(tool, baseUrl) {
   </header>
   <main class="tool-detail-main">
     <div class="container">
-      <a class="back-link" href="/#directory">â† Back to directory</a>
+      <a class="back-link" href="/#directory">← Back to directory</a>
       <div class="tool-detail-card glass-card">
         <div class="tool-detail-top">
           <div class="tool-detail-icon" id="detailIcon">
-            <img src="${escapeHtml(logo)}" alt="${escapeHtml(tool.name)} logo" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+            <img src="${escapeHtml(logo)}" alt="${escapeHtml(tool.name)} logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
             <span class="logo-fallback" style="display:none;">${escapeHtml((tool.name||'?').slice(0,1).toUpperCase())}</span>
           </div>
           <div class="tool-detail-meta">
@@ -864,7 +889,7 @@ function renderToolPage(tool, baseUrl) {
   </main>
   <footer class="site-footer simple-footer">
     <div class="container footer-bottom">
-      <span>Â© ${new Date().getFullYear()} UseKit. Built for the web.</span>
+      <span>© ${new Date().getFullYear()} UseKit. Built for the web.</span>
       <span class="muted">A curated directory of free web tools.</span>
     </div>
   </footer>

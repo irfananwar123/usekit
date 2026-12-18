@@ -1,4 +1,4 @@
-﻿/**
+/**
  * app.js - UseKit storefront
  * Handles: data loading, auth, rendering, search/filter/sort, pins, reviews,
  * modal, auto-scroll tour, FPS badge, spotlight/tilt, and submit flow.
@@ -1326,7 +1326,7 @@
     else lite = !!(prefersReduced || (coarse && small) || lowMemory); // auto
     root.classList.toggle('perf-lite', lite);
     root.dataset.perfMode = mode;
-    const badge = fpsBadge;
+    const badge = $('fpsBadge');
     if (badge) {
       badge.title = lite ? 'Performance mode: Smooth (click to switch)' : 'Performance mode: Quality (click to switch)';
       badge.style.cursor = 'pointer';
@@ -1342,7 +1342,7 @@
   }
   function initPerfMode() {
     applyPerfMode(getPerfMode(), false);
-    const badge = fpsBadge;
+    const badge = $('fpsBadge');
     if (badge) {
       badge.addEventListener('click', cyclePerfMode);
       badge.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cyclePerfMode(); } });
@@ -1353,43 +1353,54 @@
   }
 
   // ----------------------------- FPS badge -----------------------------
-  function startFps() {
-    const badge = fpsBadge;
-    const value = fpsValue;
-    if (!badge || !value) return;
-    let frames = 0;
-    let last = performance.now();
-    let lowStreak = 0;
-    function loop(now) {
-      frames++;
-      const elapsed = now - last;
-      if (elapsed >= 500) {
-        const fps = Math.round((frames * 1000) / elapsed);
-        value.textContent = String(fps);
-        const dot = badge.querySelector('.fps-dot');
-        if (dot) {
-          dot.style.background = fps >= 50 ? '#4ADE80' : fps >= 30 ? '#FBBF24' : '#F87171';
-          dot.style.boxShadow = fps >= 50 ? '0 0 8px rgba(74,222,128,0.9)' : fps >= 30 ? '0 0 8px rgba(251,191,36,0.9)' : '0 0 8px rgba(248,113,113,0.9)';
-        }
-        // Auto-switch to smooth mode when FPS is consistently low (helps "20fps" case).
-        const mode = getPerfMode();
-        if (mode === 'auto') {
-          if (fps < 35) { lowStreak++; } else { lowStreak = 0; }
-          const isLite = document.documentElement.classList.contains('perf-lite');
-          if (!isLite && lowStreak >= 4) { // ~2s low FPS
-            document.documentElement.classList.add('perf-lite');
-            const label = badge.querySelector('.fps-label');
-            if (label) label.textContent = 'FPS·SMOOTH';
-            showToast('Low FPS detected — switched to Smooth mode for higher FPS.', 'success');
-            lowStreak = 0;
-          }
-        }
-        frames = 0;
-        last = now;
+  // Short, bounded sampling bursts only — NO continuous idle requestAnimationFrame loop.
+  function sampleFps(sampleMs) {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      let frames = 0;
+      function tick(now) {
+        frames++;
+        const elapsed = now - start;
+        if (elapsed >= sampleMs) { resolve(Math.round((frames * 1000) / elapsed)); return; }
+        requestAnimationFrame(tick);
       }
-      requestAnimationFrame(loop);
+      requestAnimationFrame(tick);
+    });
+  }
+  function paintFps(fps) {
+    const badge = $('fpsBadge');
+    const value = $('fpsValue');
+    if (!badge || !value) return;
+    value.textContent = String(fps);
+    const dot = badge.querySelector('.fps-dot');
+    if (dot) {
+      dot.style.background = fps >= 50 ? '#4ADE80' : fps >= 30 ? '#FBBF24' : '#F87171';
+      dot.style.boxShadow = fps >= 50 ? '0 0 8px rgba(74,222,128,0.9)' : fps >= 30 ? '0 0 8px rgba(251,191,36,0.9)' : '0 0 8px rgba(248,113,113,0.9)';
     }
-    requestAnimationFrame(loop);
+    // Auto-switch to smooth mode when a sample shows consistently low FPS.
+    const mode = getPerfMode();
+    if (mode === 'auto' && fps < 35 && !document.documentElement.classList.contains('perf-lite')) {
+      document.documentElement.classList.add('perf-lite');
+      const label = badge.querySelector('.fps-label');
+      if (label) label.textContent = 'FPS·SMOOTH';
+      showToast('Low FPS detected — switched to Smooth mode for higher FPS.', 'success');
+    }
+  }
+  function startFps() {
+    if (!$('fpsBadge') || !$('fpsValue')) return;
+    let sampling = false;
+    let lastSample = 0;
+    sampleFps(600).then(paintFps); // one short sample on load, then idle
+    const onActivity = () => {
+      const now = performance.now();
+      if (sampling || now - lastSample < 4000) return;
+      sampling = true;
+      lastSample = now;
+      sampleFps(500).then((fps) => { sampling = false; paintFps(fps); });
+    };
+    ['scroll', 'pointermove', 'keydown'].forEach((evt) => {
+      window.addEventListener(evt, onActivity, { passive: true });
+    });
   }
   // ----------------------------- Submit tool -----------------------------
   async function handleSubmitTool(e) {
@@ -1585,21 +1596,7 @@
   }
 
   function initHeroStars() {
-    const wrap = $('stars');
-    if (!wrap) return;
-    const count = 28;
-    const frag = document.createDocumentFragment();
-    for (let i = 0; i < count; i++) {
-      const s = document.createElement('span');
-      const size = Math.random();
-      s.className = 'star ' + (size > 0.85 ? 'lg' : size < 0.35 ? 'sm' : '');
-      s.style.left = (Math.random() * 100).toFixed(2) + '%';
-      s.style.top = (Math.random() * 100).toFixed(2) + '%';
-      s.style.animationDelay = (Math.random() * 4).toFixed(2) + 's';
-      s.style.animationDuration = (3.5 + Math.random() * 3).toFixed(2) + 's';
-      frag.appendChild(s);
-    }
-    wrap.appendChild(frag);
+    // Starfield is now a static CSS radial-gradient (zero DOM nodes, zero animation cost).
   }
 
   function setFooterYear() {

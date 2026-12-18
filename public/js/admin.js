@@ -12,7 +12,8 @@
     tools: [],
     users: [],
     reviews: [],
-    toolFilter: ''
+    toolFilter: '',
+    selectedIds: new Set()
   };
 
   function escapeHtml(str) {
@@ -37,6 +38,23 @@
     if (!el) return;
     el.textContent = msg || '';
     el.className = `form-feedback ${msg ? 'show' : ''} ${type}`.trim();
+  }
+
+  // Show the REAL server error message in the Admin UI (not a generic text).
+  function showAdminError(message) {
+    const box = $('adminError');
+    if (!box) { showToast(message, 'error'); return; }
+    box.textContent = message;
+    box.hidden = false;
+  }
+  function clearAdminError() {
+    const box = $('adminError');
+    if (box) { box.textContent = ''; box.hidden = true; }
+  }
+  function fail(label, err) {
+    const msg = label + ': ' + (err && err.message ? err.message : 'Unknown error');
+    console.error(msg, err);
+    showAdminError(msg);
   }
 
   function api(path, options = {}) {
@@ -136,7 +154,7 @@
     const logo = tool.logo || '';
     const letter = escapeHtml((tool.name || '?').charAt(0).toUpperCase());
     if (logo) {
-      return `<div class="table-tool-icon"><img src="${escapeHtml(logo)}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';"><span style="display:none;">${letter}</span></div>`;
+      return `<div class="table-tool-icon"><img src="${escapeHtml(logo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';"><span style="display:none;">${letter}</span></div>`;
     }
     return `<div class="table-tool-icon"><span>${letter}</span></div>`;
   }
@@ -183,13 +201,21 @@
     if (q) {
       list = list.filter(t => [t.name, t.category, t.status, t.url, ...(t.tags||[])].join(' ').toLowerCase().includes(q));
     }
+    // drop selections that no longer exist
+    const visibleIds = new Set(list.map(t => t.id));
+    for (const id of [...state.selectedIds]) { if (!visibleIds.has(id)) state.selectedIds.delete(id); }
+    syncBulkBar(list);
+
     const tbody = $('toolsTableBody');
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="6" class="empty-row">No tools found.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="empty-row">No tools found.</td></tr>';
       return;
     }
     tbody.innerHTML = list.map(t => `
       <tr data-tool-row="${escapeHtml(t.id)}">
+        <td style="width:44px;">
+          <input type="checkbox" class="tool-select" data-select-id="${escapeHtml(t.id)}" ${state.selectedIds.has(t.id) ? 'checked' : ''} aria-label="Select ${escapeHtml(t.name)}" />
+        </td>
         <td>
           <div class="table-tool">
             ${toolIconCell(t)}
@@ -212,7 +238,7 @@
         </td>
       </tr>
       <tr class="edit-row" id="edit-row-${escapeHtml(t.id)}" style="display:none;">
-        <td colspan="6">
+        <td colspan="7">
           <div class="inline-edit-grid" id="edit-form-${escapeHtml(t.id)}">
             ${editFormHtml(t)}
           </div>
@@ -220,6 +246,18 @@
       </tr>
     `).join('');
     bindTableActions(tbody);
+  }
+
+  function syncBulkBar(list) {
+    const countEl = $('selectedCount');
+    const all = $('selectAllTools');
+    const n = state.selectedIds.size;
+    if (countEl) countEl.textContent = n + ' selected';
+    if (all) {
+      const visible = list || [];
+      all.checked = visible.length > 0 && visible.every(t => state.selectedIds.has(t.id));
+      all.indeterminate = n > 0 && !all.checked;
+    }
   }
 
   function editFormHtml(t) {
@@ -262,6 +300,23 @@
     qsa('[data-cancel-edit]', root).forEach(btn => btn.addEventListener('click', () => toggleEdit(btn.dataset.cancelEdit, false)));
     qsa('[data-save-edit]', root).forEach(btn => btn.addEventListener('click', () => saveEdit(btn.dataset.saveEdit)));
     qsa('[data-autofetch]', root).forEach(btn => btn.addEventListener('click', () => autoFetchForEdit(btn.dataset.autofetch)));
+    qsa('[data-select-id]', root).forEach(cb => cb.addEventListener('change', () => {
+      const id = cb.getAttribute('data-select-id');
+      if (cb.checked) state.selectedIds.add(id); else state.selectedIds.delete(id);
+      syncBulkBar(getFilteredTools());
+    }));
+  }
+
+  function getFilteredTools() {
+    const q = state.toolFilter.trim().toLowerCase();
+    let list = state.tools.slice().sort((a,b) => {
+      if (a.status !== b.status) return a.status === 'pending' ? -1 : 1;
+      return (b.clicks||0) - (a.clicks||0);
+    });
+    if (q) {
+      list = list.filter(t => [t.name, t.category, t.status, t.url, ...(t.tags||[])].join(' ').toLowerCase().includes(q));
+    }
+    return list;
   }
   function renderUsers() {
     const tbody = $('usersTableBody');
@@ -294,7 +349,7 @@
       <tr>
         <td style="color:#EEF5FF; font-weight:600;">${escapeHtml(r.tool_name || '')}</td>
         <td>${escapeHtml(r.user_name || '')}</td>
-        <td><span style="color:#F6C76E; font-family:var(--font-mono);">${'★'.repeat(Number(r.rating||0))}</span> <span class="muted" style="font-size:0.74rem;">${Number(r.rating||0)}/5</span></td>
+        <td><span style="color:#F6C76E; font-family:var(--font-mono);">${'â˜…'.repeat(Number(r.rating||0))}</span> <span class="muted" style="font-size:0.74rem;">${Number(r.rating||0)}/5</span></td>
         <td style="max-width:320px;"><div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:320px;" title="${escapeHtml(r.comment||'')}">${escapeHtml(r.comment || '')}</div></td>
         <td><button class="btn-xs btn-xs-danger" data-delete-review="${escapeHtml(r.id)}">Delete</button></td>
       </tr>
@@ -332,6 +387,7 @@
       await refreshAll();
     } catch (err) {
       setFeedback(feedback, err.message || 'Failed to add tool.', 'error');
+      fail('Add tool failed', err);
     } finally {
       btn.disabled = false; btn.textContent = 'Add tool';
     }
@@ -366,7 +422,8 @@
       showToast('Tool approved.', 'success');
       await refreshAll();
     } catch (err) {
-      showToast(err.message || 'Failed to approve tool.', 'error');
+      fail('Approve failed', err);
+      showToast('Approve failed: ' + (err.message || 'Unknown error'), 'error');
     }
   }
 
@@ -374,12 +431,55 @@
     const tool = state.tools.find(t => t.id === id);
     const name = tool ? tool.name : 'this tool';
     if (!confirm(`Delete "${name}"? This cannot be undone.`)) return;
+    clearAdminError();
     try {
       await api(`/api/admin/tools/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      state.selectedIds.delete(id);
       showToast('Tool deleted.', 'success');
       await refreshAll();
     } catch (err) {
-      showToast(err.message || 'Failed to delete tool.', 'error');
+      fail('Delete failed', err);
+      showToast('Delete failed: ' + (err.message || 'Unknown error'), 'error');
+    }
+  }
+
+  async function deleteSelectedTools() {
+    const ids = [...state.selectedIds];
+    if (!ids.length) { showToast('Select at least one tool to delete.', 'error'); return; }
+    if (!confirm(`Delete ${ids.length} selected tool(s)? This cannot be undone.`)) return;
+    clearAdminError();
+    const btn = $('deleteSelectedBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Deleting...'; }
+    try {
+      const data = await api('/api/admin/tools/bulk-delete', { method: 'POST', body: { ids } });
+      state.selectedIds.clear();
+      showToast(`Deleted ${data.deleted ?? ids.length} tool(s).`, 'success');
+      await refreshAll();
+    } catch (err) {
+      fail('Bulk delete failed', err);
+      showToast('Bulk delete failed: ' + (err.message || 'Unknown error'), 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Delete selected'; }
+    }
+  }
+
+  async function clearAllTools() {
+    if (!state.tools.length) { showToast('There are no tools to delete.', 'error'); return; }
+    if (!confirm(`Delete ALL ${state.tools.length} tools (including all starter tools)? This cannot be undone.`)) return;
+    if (!confirm('Final confirmation: this clears the entire catalog. Continue?')) return;
+    clearAdminError();
+    const btn = $('clearAllToolsBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Clearing...'; }
+    try {
+      const data = await api('/api/admin/tools/bulk-delete', { method: 'POST', body: { mode: 'all' } });
+      state.selectedIds.clear();
+      showToast(`Cleared ${data.deleted ?? state.tools.length} tool(s). Starter tools will not be re-seeded.`, 'success');
+      await refreshAll();
+    } catch (err) {
+      fail('Clear all failed', err);
+      showToast('Clear all failed: ' + (err.message || 'Unknown error'), 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Clear all starter tools'; }
     }
   }
 
@@ -391,7 +491,8 @@
       showToast(!tool.featured ? 'Tool featured.' : 'Tool unfeatured.', 'success');
       await refreshAll();
     } catch (err) {
-      showToast(err.message || 'Failed to update tool.', 'error');
+      fail('Update failed', err);
+      showToast('Update failed: ' + (err.message || 'Unknown error'), 'error');
     }
   }
 
@@ -432,7 +533,8 @@
       showToast('Tool updated.', 'success');
       await refreshAll();
     } catch (err) {
-      showToast(err.message || 'Failed to update tool.', 'error');
+      fail('Update failed', err);
+      showToast('Update failed: ' + (err.message || 'Unknown error'), 'error');
     }
   }
 
@@ -452,6 +554,7 @@
       }
     } catch (err) {
       showToast(err.message || 'Could not fetch logo.', 'error');
+      fail('Logo fetch failed', err);
     }
   }
 
@@ -462,7 +565,8 @@
       showToast('Review deleted.', 'success');
       await Promise.all([loadSummary(), loadReviews()]);
     } catch (err) {
-      showToast(err.message || 'Failed to delete review.', 'error');
+      fail('Review delete failed', err);
+      showToast('Review delete failed: ' + (err.message || 'Unknown error'), 'error');
     }
   }
 
@@ -475,7 +579,7 @@
     $('refreshAdminBtn').addEventListener('click', async () => {
       $('refreshAdminBtn').disabled = true;
       try { await refreshAll(); showToast('Refreshed.', 'success'); }
-      catch (e) { showToast('Refresh failed.', 'error'); }
+      catch (e) { fail('Refresh failed', e); showToast('Refresh failed: ' + (e.message || 'Unknown error'), 'error'); }
       finally { $('refreshAdminBtn').disabled = false; }
     });
     $('addToolForm').addEventListener('submit', addTool);
@@ -485,11 +589,26 @@
       renderToolsTable();
     });
 
+    const selectAll = $('selectAllTools');
+    if (selectAll) selectAll.addEventListener('change', () => {
+      const visible = getFilteredTools();
+      visible.forEach(t => {
+        if (selectAll.checked) state.selectedIds.add(t.id);
+        else state.selectedIds.delete(t.id);
+      });
+      renderToolsTable();
+    });
+    const deleteSelected = $('deleteSelectedBtn');
+    if (deleteSelected) deleteSelected.addEventListener('click', deleteSelectedTools);
+    const clearAll = $('clearAllToolsBtn');
+    if (clearAll) clearAll.addEventListener('click', clearAllTools);
+
     try {
       await refreshAll();
     } catch (err) {
       console.error(err);
-      showToast(err.message || 'Failed to load admin data.', 'error');
+      fail('Failed to load admin data', err);
+      showToast('Failed to load admin data: ' + (err.message || 'Unknown error'), 'error');
       if (err.status === 401 || err.status === 403) {
         window.location.href = '/';
       }

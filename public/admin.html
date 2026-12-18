@@ -14,6 +14,18 @@
     .admin-head { display:flex; align-items:flex-end; justify-content:space-between; gap:20px; flex-wrap:wrap; margin-bottom: 24px; }
     .admin-title { font-family: var(--font-display); font-size: clamp(2rem, 4.5vw, 3.2rem); line-height:1.06; letter-spacing:-0.03em; font-weight:800; color:#F4F8FF; margin-top:10px; }
     .admin-sub { color:#9AAFCB; margin-top:10px; line-height:1.7; }
+    .admin-alert {
+      margin-bottom: 20px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(239, 68, 68, 0.10);
+      border: 1px solid rgba(239, 68, 68, 0.32);
+      color: #FECACA;
+      font-size: 0.86rem;
+      line-height: 1.6;
+      font-family: var(--font-mono);
+    }
+    .admin-alert[hidden] { display: none; }
     .admin-stats { display:grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap:16px; margin-bottom: 24px; }
     .stat-card { padding:20px; }
     .stat-card-label { font-size:0.68rem; font-weight:700; letter-spacing:0.14em; text-transform:uppercase; color:#8FA6C8; font-family:var(--font-mono); margin-bottom:10px; }
@@ -111,6 +123,8 @@
         </div>
       </div>
 
+      <div class="admin-alert" id="adminError" role="alert" hidden></div>
+
       <div class="admin-stats" id="adminStats">
         <div class="glass-card stat-card"><div class="stat-card-label">Total Users</div><div class="stat-card-value" id="statUsers">-</div><div class="stat-card-note">Registered accounts</div></div>
         <div class="glass-card stat-card"><div class="stat-card-label">Approved Tools</div><div class="stat-card-value" id="statApproved">-</div><div class="stat-card-note">Live in the directory</div></div>
@@ -189,17 +203,26 @@
         <div class="panel-head">
           <div>
             <h2 class="panel-title-lg">Manage tools</h2>
-            <p class="panel-sub">Edit, feature, or remove tools from the catalog.</p>
+            <p class="panel-sub">Edit, feature, or remove tools from the catalog. Select tools for bulk actions.</p>
           </div>
           <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
             <input class="input" id="adminToolSearch" placeholder="Filter tools..." style="min-width:220px; height:42px;" />
+            <button class="btn btn-glass btn-small" id="deleteSelectedBtn">Delete selected</button>
+            <button class="btn btn-small" id="clearAllToolsBtn" style="background:rgba(239,68,68,0.12); border:1px solid rgba(239,68,68,0.28); color:#FCA5A5;">Clear all starter tools</button>
           </div>
+        </div>
+        <div class="bulk-bar" id="bulkBar" style="display:flex; align-items:center; gap:14px; padding:10px 4px 14px; flex-wrap:wrap;">
+          <label class="check" style="font-size:0.8rem; color:#C9D8EC;">
+            <input type="checkbox" id="selectAllTools" />
+            <span>Select all</span>
+          </label>
+          <span class="admin-note" id="selectedCount" style="margin:0;">0 selected</span>
         </div>
         <div class="table-wrap">
           <table class="admin-table">
-            <thead><tr><th>Tool</th><th>Category</th><th>Status</th><th>Clicks</th><th>Flags</th><th>Actions</th></tr></thead>
+            <thead><tr><th style="width:44px;">Sel</th><th>Tool</th><th>Category</th><th>Status</th><th>Clicks</th><th>Flags</th><th>Actions</th></tr></thead>
             <tbody id="toolsTableBody">
-              <tr><td colspan="6" class="empty-row">Loading...</td></tr>
+              <tr><td colspan="7" class="empty-row">Loading...</td></tr>
             </tbody>
           </table>
         </div>

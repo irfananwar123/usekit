@@ -39,6 +39,7 @@ function slugify(str) {
 function emptyJsonDb() {
   return {
     meta: { version: 1, createdAt: nowISO() },
+    settings: {},
     users: [],
     tools: [],
     reviews: [],
@@ -62,6 +63,8 @@ function readJsonDb() {
     const raw = fs.readFileSync(JSON_DB_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     // ensure collections exist
+    parsed.meta = parsed.meta || { version: 1, createdAt: nowISO() };
+    parsed.settings = parsed.settings || {};
     parsed.users = parsed.users || [];
     parsed.tools = parsed.tools || [];
     parsed.reviews = parsed.reviews || [];
@@ -176,9 +179,30 @@ async function initPg() {
       PRIMARY KEY (user_id, review_id)
     );
   `);
+  await pgQuery(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
   await pgQuery(`CREATE INDEX IF NOT EXISTS idx_tools_status ON tools(status);`);
   await pgQuery(`CREATE INDEX IF NOT EXISTS idx_tools_category ON tools(category);`);
   await pgQuery(`CREATE INDEX IF NOT EXISTS idx_reviews_tool ON reviews(tool_id);`);
+  // Ensure FK cascades exist for older DBs (best-effort; explicit deletes also enforce correctness)
+  const cascadeFixes = [
+    { table: 'review_votes', constraint: 'review_votes_review_id_fkey', col: 'review_id', ref: 'reviews(id)' },
+    { table: 'reviews', constraint: 'reviews_tool_id_fkey', col: 'tool_id', ref: 'tools(id)' },
+    { table: 'user_pins', constraint: 'user_pins_tool_id_fkey', col: 'tool_id', ref: 'tools(id)' }
+  ];
+  for (const f of cascadeFixes) {
+    try {
+      await pgQuery(`ALTER TABLE ${f.table} DROP CONSTRAINT IF EXISTS ${f.constraint}`);
+      await pgQuery(`ALTER TABLE ${f.table} ADD CONSTRAINT ${f.constraint} FOREIGN KEY (${f.col}) REFERENCES ${f.ref} ON DELETE CASCADE`);
+    } catch (e) {
+      console.warn('[db] cascade ensure skipped for', f.table, e.message);
+    }
+  }
   console.log('[db] PostgreSQL ready.');
 }
 
@@ -400,17 +424,118 @@ const db = {
     return normalizeToolRow(next);
   },
 
-  async deleteTool(id) {
+  async getSetting(key) {
     if (USE_PG) {
-      await pgQuery('DELETE FROM tools WHERE id = $1', [id]);
+      const r = await pgQuery('SELECT value FROM settings WHERE key = $1 LIMIT 1', [key]);
+      return r.rows[0] ? r.rows[0].value : null;
+    }
+    const j = readJsonDb();
+    j.settings = j.settings || {};
+    return Object.prototype.hasOwnProperty.call(j.settings, key) ? j.settings[key] : null;
+  },
+
+  async setSetting(key, value) {
+    if (USE_PG) {
+      await pgQuery(
+        `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, NOW())
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        [key, String(value)]
+      );
       return true;
     }
     const j = readJsonDb();
-    j.tools = j.tools.filter(t => t.id !== id);
-    j.reviews = j.reviews.filter(r => r.tool_id !== id);
-    j.user_pins = j.user_pins.filter(p => p.tool_id !== id);
+    j.settings = j.settings || {};
+    j.settings[key] = String(value);
     writeJsonDb(j);
     return true;
+  },
+
+  async deleteTool(id) {
+    if (USE_PG) {
+      const client = await pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        // remove votes for reviews belonging to this tool, then reviews, then pins, then tool
+        await client.query('DELETE FROM review_votes WHERE review_id IN (SELECT id FROM reviews WHERE tool_id = $1)', [id]);
+        await client.query('DELETE FROM reviews WHERE tool_id = $1', [id]);
+        await client.query('DELETE FROM user_pins WHERE tool_id = $1', [id]);
+        const r = await client.query('DELETE FROM tools WHERE id = $1', [id]);
+        await client.query('COMMIT');
+        return { deleted: r.rowCount || 0 };
+      } catch (e) {
+        try { await client.query('ROLLBACK'); } catch {}
+        throw e;
+      } finally {
+        client.release();
+      }
+    }
+    const j = readJsonDb();
+    const before = j.tools.length;
+    const reviewIds = new Set(j.reviews.filter(r => r.tool_id === id).map(r => r.id));
+    j.review_votes = (j.review_votes || []).filter(v => !reviewIds.has(v.review_id));
+    j.reviews = j.reviews.filter(r => r.tool_id !== id);
+    j.user_pins = j.user_pins.filter(p => p.tool_id !== id);
+    j.tools = j.tools.filter(t => t.id !== id);
+    writeJsonDb(j);
+    return { deleted: before - j.tools.length };
+  },
+
+  async deleteToolsBulk({ ids = [], mode } = {}) {
+    if (mode === 'all') {
+      if (USE_PG) {
+        const client = await pgPool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query('DELETE FROM review_votes');
+          await client.query('DELETE FROM reviews');
+          await client.query('DELETE FROM user_pins');
+          const r = await client.query('DELETE FROM tools');
+          await client.query('COMMIT');
+          return { deleted: r.rowCount || 0 };
+        } catch (e) {
+          try { await client.query('ROLLBACK'); } catch {}
+          throw e;
+        } finally { client.release(); }
+      }
+      const j = readJsonDb();
+      const deleted = j.tools.length;
+      j.review_votes = [];
+      j.reviews = [];
+      j.user_pins = [];
+      j.tools = [];
+      writeJsonDb(j);
+      return { deleted };
+    }
+
+    const cleanIds = [...new Set((Array.isArray(ids) ? ids : []).map(String).filter(Boolean))];
+    if (!cleanIds.length) return { deleted: 0 };
+
+    if (USE_PG) {
+      const client = await pgPool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('DELETE FROM review_votes WHERE review_id IN (SELECT id FROM reviews WHERE tool_id = ANY($1::text[]))', [cleanIds]);
+        await client.query('DELETE FROM reviews WHERE tool_id = ANY($1::text[])', [cleanIds]);
+        await client.query('DELETE FROM user_pins WHERE tool_id = ANY($1::text[])', [cleanIds]);
+        const r = await client.query('DELETE FROM tools WHERE id = ANY($1::text[])', [cleanIds]);
+        await client.query('COMMIT');
+        return { deleted: r.rowCount || 0 };
+      } catch (e) {
+        try { await client.query('ROLLBACK'); } catch {}
+        throw e;
+      } finally { client.release(); }
+    }
+
+    const j = readJsonDb();
+    const idSet = new Set(cleanIds);
+    const before = j.tools.length;
+    const reviewIds = new Set(j.reviews.filter(r => idSet.has(r.tool_id)).map(r => r.id));
+    j.review_votes = (j.review_votes || []).filter(v => !reviewIds.has(v.review_id));
+    j.reviews = j.reviews.filter(r => !idSet.has(r.tool_id));
+    j.user_pins = j.user_pins.filter(p => !idSet.has(p.tool_id));
+    j.tools = j.tools.filter(t => !idSet.has(t.id));
+    writeJsonDb(j);
+    return { deleted: before - j.tools.length };
   },
 
   async incrementToolClicks(id) {
