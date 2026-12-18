@@ -38,7 +38,7 @@ function slugify(str) {
 
 function emptyJsonDb() {
   return {
-    meta: { version: 1, createdAt: nowISO() },
+    meta: { version: 1, createdAt: nowISO(), starter_seeded: false },
     settings: {},
     users: [],
     tools: [],
@@ -63,7 +63,7 @@ function readJsonDb() {
     const raw = fs.readFileSync(JSON_DB_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     // ensure collections exist
-    parsed.meta = parsed.meta || { version: 1, createdAt: nowISO() };
+    parsed.meta = parsed.meta || { version: 1, createdAt: nowISO(), starter_seeded: false };
     parsed.settings = parsed.settings || {};
     parsed.users = parsed.users || [];
     parsed.tools = parsed.tools || [];
@@ -186,6 +186,11 @@ async function initPg() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  // Initialize starter_seeded flag if not already set
+  const existing = await pgQuery(`SELECT value FROM settings WHERE key = 'starter_seeded' LIMIT 1`);
+  if (existing.rowCount === 0) {
+    await pgQuery(`INSERT INTO settings (key, value, updated_at) VALUES ('starter_seeded', 'false', NOW())`);
+  }
   await pgQuery(`CREATE INDEX IF NOT EXISTS idx_tools_status ON tools(status);`);
   await pgQuery(`CREATE INDEX IF NOT EXISTS idx_tools_category ON tools(category);`);
   await pgQuery(`CREATE INDEX IF NOT EXISTS idx_reviews_tool ON reviews(tool_id);`);
@@ -482,6 +487,7 @@ const db = {
 
   async deleteToolsBulk({ ids = [], mode } = {}) {
     if (mode === 'all') {
+      let deleted = 0;
       if (USE_PG) {
         const client = await pgPool.connect();
         try {
@@ -490,19 +496,33 @@ const db = {
           await client.query('DELETE FROM reviews');
           await client.query('DELETE FROM user_pins');
           const r = await client.query('DELETE FROM tools');
+          deleted = r.rowCount || 0;
+          // Set starter_seeded flag so tools are not re-seeded on restart
+          await pgQuery(`UPDATE settings SET value = 'true', updated_at = NOW() WHERE key = 'starter_seeded'`);
           await client.query('COMMIT');
-          return { deleted: r.rowCount || 0 };
         } catch (e) {
           try { await client.query('ROLLBACK'); } catch {}
           throw e;
         } finally { client.release(); }
+      } else {
+        const j = readJsonDb();
+        deleted = j.tools.length;
+        j.review_votes = [];
+        j.reviews = [];
+        j.user_pins = [];
+        j.tools = [];
+        j.meta.starter_seeded = true;
+        writeJsonDb(j);
       }
+      return { deleted };
+    }
       const j = readJsonDb();
       const deleted = j.tools.length;
       j.review_votes = [];
       j.reviews = [];
       j.user_pins = [];
       j.tools = [];
+      j.meta.starter_seeded = true;
       writeJsonDb(j);
       return { deleted };
     }
