@@ -58,13 +58,30 @@
   function logoCandidates(tool) {
     const d = domainFromUrl(tool.url);
     const list = [];
+    // 1. Use explicit logo from API data (preferred, can be high-res URL)
     if (tool.logo) list.push(tool.logo);
+    // 2. Google S2 favicons in multiple sizes (SVG scales to 4K, PNG at various sizes)
     if (d) {
-      list.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=128`);
+      list.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=256`); // larger PNG
+      list.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&format=svg`); // SVG - scales to any size including 4K
+      // 3. Simple Icons CDN - often has higher quality brand logos
+      list.push(`https://simple-icons.now.sh/${encodeURIComponent(d)}?size=256&color=fff`);
+      list.push(`https://simple-icons.now.sh/${encodeURIComponent(d)}`); // default size
+      // 4. DuckDuckGo IP3 (PNG, 64px)
       list.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(d)}.ico`);
+      list.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(d)}.png`);
+      // 5. Domain's own favicon (multiple paths/formats)
       list.push(`https://${d}/favicon.ico`);
+      list.push(`https://${d}/favicon.svg`);
+      list.push(`https://${d}/apple-touch-icon.png`);
     }
-    return [...new Set(list.filter(Boolean))];
+    // Deduplicate while preserving order, filter invalid URLs
+    const seen = new Set();
+    return list.filter(url => {
+      if (seen.has(url)) return false;
+      seen.add(url);
+      return url && url.startsWith('http');
+    });
   }
 
   function iconMarkup(tool, className = 'tool-icon', imgClass = '') {
@@ -85,9 +102,12 @@
       if (img.dataset.fallbackBound === '1') return;
       img.dataset.fallbackBound = '1';
 
+      const candidatesList = () => {
+        try { return JSON.parse(decodeURIComponent(img.dataset.logoCandidates || '%5B%5D')); } catch { return []; }
+      };
+
       const tryNext = () => {
-        let candidates = [];
-        try { candidates = JSON.parse(decodeURIComponent(img.dataset.logoCandidates || '%5B%5D')); } catch { candidates = []; }
+        const candidates = candidatesList();
         const idx = Number(img.dataset.logoIndex || '0');
         if (idx < candidates.length) {
           img.dataset.logoIndex = String(idx + 1);
@@ -101,9 +121,18 @@
 
       img.addEventListener('error', tryNext);
       img.addEventListener('load', () => {
-        // Reject tiny generic globe icons from some providers
-        if (img.naturalWidth > 0 && img.naturalWidth <= 16) {
+        // Reject extremely tiny icons (likely generic globe) but allow reasonable sizes
+        const width = img.naturalWidth || 0;
+        const height = img.naturalHeight || 0;
+        // If icon is smaller than 16px on either dimension, try next candidate
+        if (width > 0 && width <= 16) {
           tryNext();
+        } else if (height > 0 && height <= 16) {
+          tryNext();
+        }
+        // SVG icons loaded successfully are kept (they scale intrinsically)
+        if (img.src && img.src.endsWith('.svg')) {
+          // SVG loaded fine - consider it valid
         }
       });
     });
