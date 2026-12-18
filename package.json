@@ -1,5 +1,5 @@
 {
-  "name": "tools-free-web-tools-store",
+  "name": "usekit-web-tools-store",
   "version": "1.0.0",
   "description": "A production-ready full-stack Web Tools Store (Play Store for Web Tools)",
   "main": "server.js",

@@ -1,4 +1,4 @@
-# Tools Free — Web Tools Store
+# UseKit — Web Tools Store
 
 A production-ready full-stack "Play Store for Web Tools" built with a pure HTML/CSS/Vanilla JS frontend and a Node.js + Express backend. Runs locally with zero external database setup (auto JSON fallback) and deploys cleanly to GitHub + Render.
 
@@ -27,7 +27,7 @@ On first start (local mode) the server will:
 - Seed a default admin account and a curated set of starter tools.
 
 ### 3. Admin login (local default)
-- Email: `admin@toolsfree.local`
+- Email: `admin@usekit.local`
 - Password: `ChangeMeNow123!`
 
 You can override these by creating a `.env` file (see `.env.example`):
@@ -65,7 +65,7 @@ cp .env.example .env
    ```bash
    git init
    git add .
-   git commit -m "Initial commit: Tools Free web tools store"
+   git commit -m "Initial commit: UseKit web tools store"
    git branch -M main
    git remote add origin https://github.com/<your-username>/<your-repo>.git
    git push -u origin main
@@ -75,7 +75,7 @@ cp .env.example .env
 ### B. Create a free PostgreSQL database on Render
 1. Go to https://render.com and sign in.
 2. Click **New +** → **PostgreSQL**.
-3. Name it (e.g. `tools-free-db`), choose the Free plan, create it.
+3. Name it (e.g. `usekit-db`), choose the Free plan, create it.
 4. After it provisions, copy the **Internal Database URL** (or External if needed).
 
 ### C. Create the Web Service on Render

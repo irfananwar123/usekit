@@ -1,5 +1,5 @@
-/**
- * server.js - Tools Free (Web Tools Store)
+﻿/**
+ * server.js - UseKit (Web Tools Store)
  * Express backend: static frontend, auth, tools API, reviews, pins, admin, sitemap/robots, tool pages.
  */
 require('dotenv').config();
@@ -222,7 +222,7 @@ async function scrapeLogoForUrl(targetUrl) {
       signal: controller.signal,
       redirect: 'follow',
       headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; ToolsFreeBot/1.0; +https://toolsfree.local)',
+        'User-Agent': 'Mozilla/5.0 (compatible; UseKitBot/1.0; +https://usekit.local)',
         'Accept': 'text/html,application/xhtml+xml'
       }
     });
@@ -252,7 +252,7 @@ function seedTools() {
     { name: 'ChatGPT', url: 'https://chatgpt.com', category: 'AI', tags: ['chat', 'writing', 'coding', 'assistant'], description: 'Conversational AI assistant for writing, coding, brainstorming, and everyday problem solving.', badge: 'TOP', featured: true, is_new: false, trending_score: 99, clicks: 2840 },
     { name: 'Claude', url: 'https://claude.ai', category: 'AI', tags: ['chat', 'writing', 'reasoning', 'assistant'], description: 'A thoughtful AI assistant by Anthropic for analysis, writing, and coding.', badge: 'HOT', featured: true, is_new: false, trending_score: 96, clicks: 2210 },
     { name: 'Perplexity', url: 'https://www.perplexity.ai', category: 'AI', tags: ['search', 'research', 'answers'], description: 'AI-powered answer engine that searches the web and cites sources.', badge: 'TRENDING', featured: false, is_new: true, trending_score: 93, clicks: 1670 },
-    { name: 'Gemini', url: 'https://gemini.google.com', category: 'AI', tags: ['chat', 'google', 'multimodal'], description: 'Google’s AI assistant for writing, planning, learning, and creative tasks.', badge: 'POPULAR', featured: false, is_new: false, trending_score: 91, clicks: 1980 },
+    { name: 'Gemini', url: 'https://gemini.google.com', category: 'AI', tags: ['chat', 'google', 'multimodal'], description: 'Googleâ€™s AI assistant for writing, planning, learning, and creative tasks.', badge: 'POPULAR', featured: false, is_new: false, trending_score: 91, clicks: 1980 },
     { name: 'Canva', url: 'https://www.canva.com', category: 'Design', tags: ['design', 'templates', 'social', 'graphics'], description: 'Design anything with templates for social posts, presentations, logos, and more.', badge: 'TOP', featured: true, is_new: false, trending_score: 95, clicks: 3120 },
     { name: 'Figma', url: 'https://www.figma.com', category: 'Design', tags: ['ui', 'design', 'collaboration', 'prototype'], description: 'Collaborative interface design tool for teams building products.', badge: 'PRO', featured: false, is_new: false, trending_score: 92, clicks: 2540 },
     { name: 'Photopea', url: 'https://www.photopea.com', category: 'Design', tags: ['photo', 'editor', 'psd', 'free'], description: 'Advanced browser-based photo editor compatible with PSD, XD, and Sketch files.', badge: 'FREE', featured: false, is_new: false, trending_score: 88, clicks: 1890 },
@@ -261,7 +261,7 @@ function seedTools() {
     { name: 'TinyWow', url: 'https://tinywow.com', category: 'Productivity', tags: ['pdf', 'convert', 'files', 'utilities'], description: 'Free tools for PDF, images, video, writing, and file conversions.', badge: 'HANDY', featured: false, is_new: false, trending_score: 84, clicks: 1430 },
     { name: 'Zapier', url: 'https://zapier.com', category: 'Productivity', tags: ['automation', 'integrations', 'workflow'], description: 'Automate workflows by connecting your favorite apps without code.', badge: 'PRO', featured: false, is_new: false, trending_score: 87, clicks: 1320 },
     { name: 'Trello', url: 'https://trello.com', category: 'Productivity', tags: ['kanban', 'tasks', 'projects'], description: 'Visual project management with boards, lists, and cards.', badge: 'TEAM', featured: false, is_new: false, trending_score: 82, clicks: 1210 },
-    { name: 'GitHub', url: 'https://github.com', category: 'Development', tags: ['code', 'git', 'repos', 'collaboration'], description: 'Host, review, and ship code with the world’s leading developer platform.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 97, clicks: 4200 },
+    { name: 'GitHub', url: 'https://github.com', category: 'Development', tags: ['code', 'git', 'repos', 'collaboration'], description: 'Host, review, and ship code with the worldâ€™s leading developer platform.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 97, clicks: 4200 },
     { name: 'CodePen', url: 'https://codepen.io', category: 'Development', tags: ['frontend', 'playground', 'css', 'js'], description: 'Social development environment for front-end designers and developers.', badge: 'DEV', featured: false, is_new: false, trending_score: 85, clicks: 1560 },
     { name: 'JSFiddle', url: 'https://jsfiddle.net', category: 'Development', tags: ['playground', 'js', 'html', 'css'], description: 'Test and share JavaScript, CSS, and HTML code snippets online.', badge: 'CLASSIC', featured: false, is_new: false, trending_score: 74, clicks: 860 },
     { name: 'Regex101', url: 'https://regex101.com', category: 'Development', tags: ['regex', 'testing', 'debug'], description: 'Build, test, and debug regular expressions with real-time explanations.', badge: 'DEV', featured: false, is_new: false, trending_score: 83, clicks: 990 },
@@ -287,7 +287,7 @@ function seedTools() {
 }
 
 async function seedAdminUser() {
-  const email = (process.env.ADMIN_EMAIL || 'admin@toolsfree.local').toLowerCase().trim();
+  const email = (process.env.ADMIN_EMAIL || 'admin@usekit.local').toLowerCase().trim();
   const password = process.env.ADMIN_PASSWORD || 'ChangeMeNow123!';
   const name = process.env.ADMIN_NAME || 'Admin';
   const existing = await db.getUserByEmail(email);
@@ -309,6 +309,11 @@ async function seedAdminUser() {
 }
 
 async function seedToolsIfNeeded() {
+  const seedEnabled = String(process.env.SEED_TOOLS ?? 'true').toLowerCase() !== 'false';
+  if (!seedEnabled) {
+    console.log('[seed] SEED_TOOLS=false, skipping default tool seeding.');
+    return;
+  }
   const count = await db.countTools({});
   if (count > 0) {
     console.log(`[seed] Tools already present (${count}). Skipping seed.`);
@@ -764,8 +769,8 @@ app.get('/sitemap.xml', async (req, res) => {
 /* ----------------------------- Tool detail page (SSR/meta) ----------------------------- */
 
 function renderToolPage(tool, baseUrl) {
-  const title = `${tool.name} — Tools Free`;
-  const desc = (tool.description || `Discover ${tool.name} on Tools Free.`).slice(0, 200);
+  const title = `${tool.name} â€” UseKit`;
+  const desc = (tool.description || `Discover ${tool.name} on UseKit.`).slice(0, 200);
   const pageUrl = `${baseUrl}/tool/${encodeURIComponent(tool.slug)}`;
   const logo = tool.logo || `${baseUrl}/favicon.svg`;
   const tags = Array.isArray(tool.tags) ? tool.tags : [];
@@ -791,7 +796,7 @@ function renderToolPage(tool, baseUrl) {
   <meta name="robots" content="index,follow" />
   <link rel="canonical" href="${escapeHtml(pageUrl)}" />
   <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="Tools Free" />
+  <meta property="og:site_name" content="UseKit" />
   <meta property="og:title" content="${escapeHtml(title)}" />
   <meta property="og:description" content="${escapeHtml(desc)}" />
   <meta property="og:url" content="${escapeHtml(pageUrl)}" />
@@ -810,7 +815,7 @@ function renderToolPage(tool, baseUrl) {
   <div class="page-bg"><div class="beam beam-a"></div><div class="beam beam-b"></div><div class="grid-overlay"></div></div>
   <header class="site-header" style="position:sticky;top:0;">
     <div class="container nav-wrap">
-      <a class="brand" href="/" aria-label="Tools Free home">
+      <a class="brand" href="/" aria-label="UseKit home">
         <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 16.9 6.2 20l1.1-6.6L2.6 8.8l6.5-.9L12 2z" fill="url(#g)"/><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7DD3FC"/><stop offset="100%" stop-color="#1D6BFF"/></linearGradient></defs></svg></span>
         <span class="brand-name">Tools <span class="brand-accent">Free</span></span>
       </a>
@@ -826,7 +831,7 @@ function renderToolPage(tool, baseUrl) {
   </header>
   <main class="tool-detail-main">
     <div class="container">
-      <a class="back-link" href="/#directory">← Back to directory</a>
+      <a class="back-link" href="/#directory">â† Back to directory</a>
       <div class="tool-detail-card glass-card">
         <div class="tool-detail-top">
           <div class="tool-detail-icon" id="detailIcon">
@@ -853,13 +858,13 @@ function renderToolPage(tool, baseUrl) {
       <div class="tool-detail-note glass-card">
         <h2>About this tool</h2>
         <p>${escapeHtml(tool.description || 'No description provided yet.')}</p>
-        <p class="muted">Listed on <a href="/" class="inline-link">Tools Free</a>, the play store for web tools. Discover more in the <a class="inline-link" href="/?category=${encodeURIComponent(tool.category || '')}">${escapeHtml(tool.category || 'directory')}</a> category.</p>
+        <p class="muted">Listed on <a href="/" class="inline-link">UseKit</a>, the play store for web tools. Discover more in the <a class="inline-link" href="/?category=${encodeURIComponent(tool.category || '')}">${escapeHtml(tool.category || 'directory')}</a> category.</p>
       </div>
     </div>
   </main>
   <footer class="site-footer simple-footer">
     <div class="container footer-bottom">
-      <span>© ${new Date().getFullYear()} Tools Free. Built for the web.</span>
+      <span>Â© ${new Date().getFullYear()} UseKit. Built for the web.</span>
       <span class="muted">A curated directory of free web tools.</span>
     </div>
   </footer>
@@ -938,7 +943,7 @@ async function start() {
   await seedAdminUser();
   await seedToolsIfNeeded();
   app.listen(PORT, () => {
-    console.log(`[server] Tools Free running on http://localhost:${PORT} (db: ${db.mode})`);
+    console.log(`[server] UseKit running on http://localhost:${PORT} (db: ${db.mode})`);
   });
 }
 

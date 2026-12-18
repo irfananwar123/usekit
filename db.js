@@ -1,5 +1,5 @@
 /**
- * db.js - Database layer for Tools Free
+ * db.js - Database layer for UseKit
  * - Uses PostgreSQL (pg) when DATABASE_URL is set (Render/production)
  * - Falls back to a persistent local JSON file when DATABASE_URL is not set
  *

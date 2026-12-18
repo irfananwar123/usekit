@@ -1,5 +1,5 @@
 /**
- * admin.js - Tools Free admin dashboard
+ * admin.js - UseKit admin dashboard
  */
 (() => {
   'use strict';

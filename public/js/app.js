@@ -1,5 +1,5 @@
 /**
- * app.js - Tools Free storefront
+ * app.js - UseKit storefront
  * Handles: data loading, auth, rendering, search/filter/sort, pins, reviews,
  * modal, auto-scroll tour, FPS badge, spotlight/tilt, and submit flow.
  */
@@ -230,7 +230,7 @@
     $('authModalTitle').textContent = isLogin ? 'Welcome back' : 'Create your account';
     $('authModalSub').textContent = isLogin
       ? 'Sign in to sync your pins, post reviews, and submit tools.'
-      : 'Join Tools Free to save favorites, review tools, and submit new gems.';
+      : 'Join UseKit to save favorites, review tools, and submit new gems.';
   }
 
   async function handleLogin(e) {
@@ -278,7 +278,7 @@
       renderAuthSlot();
       await syncPinsFromServer(true);
       closeAuthModal();
-      showToast(`Welcome to Tools Free, ${state.user.name.split(' ')[0]}!`, 'success');
+      showToast(`Welcome to UseKit, ${state.user.name.split(' ')[0]}!`, 'success');
       renderTools();
       renderTopApps();
       renderRecent();

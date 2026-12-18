@@ -1,5 +1,5 @@
 /**
- * reviews.js - Baseline reviews & ratings for Tools Free
+ * reviews.js - Baseline reviews & ratings for UseKit
  * These provide realistic social proof and are blended with real user reviews from the DB.
  * No placeholders - this is real, usable data.
  */
