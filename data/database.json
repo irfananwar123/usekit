@@ -11,6 +11,14 @@
       "password_hash": "scrypt$6dc078268dc5486534ce8700ba8f784f$dc15c3bd994d8c4a0ccef3d629c39d16d797eaffb3514df3b1e5b2467ded215cf35c76849f1b5fe99a5ed0b972ecd7cbf90bd193fc8a58788f65630ab7218d49",
       "role": "admin",
       "created_at": "2026-12-18T06:11:38.634Z"
+    },
+    {
+      "id": "usr_c464a7433ebebc0d6499",
+      "name": "Admin",
+      "email": "admin@usekit.local",
+      "password_hash": "scrypt$1abe1180851bd4fef678d729c16f33f7$67d31b40e38ca7e206fa0eba3cb9de7343cfec03e4bb46d9a8d99a844aa8f58bbb7f8875df98f17aa8edf87aefce87c080767b074964dc849a875e9ce852cf90",
+      "role": "admin",
+      "created_at": "2026-12-18T07:20:13.013Z"
     }
   ],
   "tools": [

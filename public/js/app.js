@@ -1,7 +1,7 @@
 /**
  * app.js - UseKit storefront
  * Handles: data loading, auth, rendering, search/filter/sort, pins, reviews,
- * modal, auto-scroll tour, FPS badge, spotlight/tilt, and submit flow.
+ * modal, submit flow, and zero-listener scroll optimizations.
  */
 (() => {
   'use strict';
@@ -19,19 +19,13 @@
     sort: 'featured',
     view: 'grid',
     quick: '', // 'top' | 'new' | 'pinned' | ''
-    visibleCount: (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? 8 : 12,
+    visibleCount: 12,
     activeToolId: null,
     activeToolReviews: [],
-    // auto scroll
-    tour: { running: false, paused: false, speedIndex: 0, raf: 0, lastTs: 0, lastUserWheel: 0 },
-    // fps
-    fps: { raf: 0, frames: 0, last: 0, value: 0 },
   };
 
-  const TOUR_SPEEDS = [0.55, 1.0, 1.7]; // px per ms (scaled by delta)
-  // Render fewer cards initially for smoother first paint on low-end devices
-  const INITIAL_VISIBLE = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? 8 : 12;
-  const TOUR_LABELS = ['1X', '2X', '3X'];
+  // Render 12 cards initially; "Show more tools" adds 12 at a time.
+  const INITIAL_VISIBLE = 12;
   const RECENT_KEY = 'tf_recent_tools';
   const PINS_KEY = 'tf_guest_pins';
   const VIEW_KEY = 'tf_view_mode';
@@ -146,10 +140,22 @@
     setTimeout(() => { el.remove(); }, 3000);
   }
 
+  function apiBase() {
+    const base = String(window.USEKIT_API_BASE || '').replace(/\/+$/, '');
+    return base;
+  }
+  function apiUrl(path) {
+    const p = String(path || '');
+    if (/^https?:\/\//i.test(p)) return p;
+    const base = apiBase();
+    return base ? base + (p.startsWith('/') ? p : '/' + p) : p;
+  }
+
   function api(path, options = {}) {
-    const opts = { headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', ...options };
-    if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
-    return fetch(path, opts).then(async (res) => {
+    const opts = { headers: { 'Content-Type': 'application/json' }, credentials: 'include', ...options };
+    const isPlainObject = opts.body && typeof opts.body === 'object' && !(opts.body instanceof FormData) && !(opts.body instanceof Blob) && !(opts.body instanceof URLSearchParams);
+    if (isPlainObject && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
+    return fetch(apiUrl(path), opts).then(async (res) => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const err = new Error(data.error || 'Request failed');
@@ -577,31 +583,12 @@
     const toolsCount = state.tools.length;
     const cats = new Set(state.tools.map(t => t.category)).size;
     const users = 10420; // live-feel baseline; could be enhanced with real count
-    animateCounter($('metricUsers'), users, 1400);
-    animateCounter($('metricTools'), toolsCount, 1000);
-    animateCounter($('metricCategories'), cats, 900);
+    $('metricUsers').textContent = formatNumber(users);
+    $('metricTools').textContent = formatNumber(toolsCount);
+    $('metricCategories').textContent = formatNumber(cats);
     $('heroActiveUsers').textContent = formatNumber(users) + '+';
-    // ring: 25% growth => 75% filled
     const ring = $('growthRing');
-    if (ring) {
-      const circumference = 2 * Math.PI * 52;
-      const target = circumference * (1 - 0.75);
-      requestAnimationFrame(() => { ring.style.strokeDashoffset = String(target); });
-    }
-  }
-
-  function animateCounter(el, target, duration) {
-    if (!el) return;
-    const start = 0;
-    const t0 = performance.now();
-    function tick(now) {
-      const p = Math.min(1, (now - t0) / duration);
-      const eased = 1 - Math.pow(1 - p, 3);
-      const val = Math.round(start + (target - start) * eased);
-      el.textContent = formatNumber(val);
-      if (p < 1) requestAnimationFrame(tick);
-    }
-    requestAnimationFrame(tick);
+    if (ring) ring.style.strokeDashoffset = String(2 * Math.PI * 52 * 0.25);
   }
 
   function renderFeatured() {
@@ -771,7 +758,6 @@
     }).join('');
     attachLogoFallbacks(rail);
     bindToolCards(rail);
-    initSpotlightCards(rail);
   }
   function renderTools() {
     const grid = $('toolsGrid');
@@ -795,7 +781,6 @@
     attachLogoFallbacks(grid);
     bindToolCards(grid);
     bindPinButtons(grid);
-    initSpotlightCards(grid);
 
     loadMoreWrap.style.display = list.length > state.visibleCount ? 'flex' : 'none';
   }
@@ -1192,246 +1177,28 @@
     `).join('');
     attachLogoFallbacks(rail);
     bindToolCards(rail);
-    initSpotlightCards(rail);
   }
 
-  // ----------------------------- Spotlight / tilt -----------------------------
-  // One composited glow follows the pointer; cards no longer repaint a gradient
-  // on every pointermove (that was a major scroll+hover jank source).
-  let cursorGlow = null;
-  function getCursorGlow() {
-    if (cursorGlow) return cursorGlow;
-    cursorGlow = document.querySelector('.cursor-glow');
-    if (!cursorGlow) {
-      cursorGlow = document.createElement('div');
-      cursorGlow.className = 'cursor-glow';
-      cursorGlow.setAttribute('aria-hidden', 'true');
-      document.body.appendChild(cursorGlow);
-    }
-    return cursorGlow;
-  }
-
-  function initSpotlightCards(root = document) {
-    // Skip expensive pointer tracking on coarse pointers / reduced-motion / perf-lite mode
-    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    if (reduce || coarse || document.documentElement.classList.contains('perf-lite')) return;
-
-    const glow = getCursorGlow();
-    const cards = qsa('.spotlight-card', root);
-    cards.forEach(card => {
-      if (card.dataset.spotlightBound === '1') return;
-      card.dataset.spotlightBound = '1';
-
-      let raf = 0;
-      let rect = null;
-      let px = 0, py = 0;
-      let active = false;
-
-      const update = () => {
-        raf = 0;
-        if (!active) return;
-        // transform-only movement: no layout reads and no gradient repaint.
-        glow.style.transform = 'translate3d(' + px + 'px,' + py + 'px,0)';
-        if (rect) {
-          const rx = (((py - rect.top) / rect.height) - 0.5) * -3;
-          const ry = (((px - rect.left) / rect.width) - 0.5) * 3;
-          card.style.transform = 'perspective(900px) rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg) translate3d(0,-2px,0)';
-        }
-      };
-
-      const onEnter = (e) => {
-        active = true;
-        px = e.clientX; py = e.clientY;
-        rect = card.getBoundingClientRect(); // one read per enter, never per move
-        glow.classList.add('show');
-        if (!raf) raf = requestAnimationFrame(update);
-      };
-      const onMove = (e) => {
-        if (!active) return;
-        px = e.clientX; py = e.clientY;
-        if (!raf) raf = requestAnimationFrame(update);
-      };
-      const onLeave = () => {
-        active = false;
-        if (raf) { cancelAnimationFrame(raf); raf = 0; }
-        rect = null;
-        glow.classList.remove('show');
-        card.style.transform = '';
-      };
-
-      card.addEventListener('pointerenter', onEnter);
-      card.addEventListener('pointermove', onMove);
-      card.addEventListener('pointerleave', onLeave);
-    });
-  }
-
-  // ----------------------------- Auto-scroll tour -----------------------------
-  function startTour() {
-    state.tour.running = true;
-    state.tour.paused = false;
-    state.tour.lastTs = 0;
-    $('scrollHud').classList.add('show');
-    $('scrollHud').setAttribute('aria-hidden', 'false');
-    $('hudPause').textContent = 'Pause';
-    updateTourSpeedLabel();
-    cancelAnimationFrame(state.tour.raf);
-    state.tour.raf = requestAnimationFrame(tourStep);
-  }
-  function stopTour() {
-    state.tour.running = false;
-    state.tour.paused = false;
-    cancelAnimationFrame(state.tour.raf);
-    state.tour.raf = 0;
-    $('scrollHud').classList.remove('show');
-    $('scrollHud').setAttribute('aria-hidden', 'true');
-  }
-  function toggleTourPause() {
-    if (!state.tour.running) return;
-    state.tour.paused = !state.tour.paused;
-    $('hudPause').textContent = state.tour.paused ? 'Resume' : 'Pause';
-    state.tour.lastTs = 0;
-  }
-  function cycleTourSpeed() {
-    state.tour.speedIndex = (state.tour.speedIndex + 1) % TOUR_SPEEDS.length;
-    updateTourSpeedLabel();
-  }
-  function updateTourSpeedLabel() {
-    $('scrollHudSpeed').textContent = TOUR_LABELS[state.tour.speedIndex];
-  }
-  function tourStep(ts) {
-    if (!state.tour.running) return;
-    if (state.tour.paused) {
-      state.tour.lastTs = 0;
-      state.tour.raf = requestAnimationFrame(tourStep);
-      return;
-    }
-    if (!state.tour.lastTs) { state.tour.lastTs = ts; state.tour.raf = requestAnimationFrame(tourStep); return; }
-    const delta = Math.min(48, ts - state.tour.lastTs); // clamp to avoid jumps
-    state.tour.lastTs = ts;
-
-    // Pause auto-scroll if user recently interacted with wheel/touch
-    const sinceUser = performance.now() - state.tour.lastUserWheel;
-    if (sinceUser > 900) {
-      const speed = TOUR_SPEEDS[state.tour.speedIndex];
-      window.scrollBy(0, speed * delta);
-    }
-
-    const atBottom = (window.innerHeight + window.scrollY) >= (document.body.offsetHeight - 8);
-    if (atBottom) {
-      stopTour();
-      showToast('Tour finished. You can jump back to the top anytime.', 'success');
-      return;
-    }
-    state.tour.raf = requestAnimationFrame(tourStep);
-  }
-
-  function markUserScrollIntent() {
-    state.tour.lastUserWheel = performance.now();
-  }
+  // Hover feedback is pure CSS under @media (hover: hover). No JS pointer loops.
 
   // ----------------------------- Performance mode -----------------------------
-  const PERF_KEY = 'tf_perf_mode'; // 'auto' | 'smooth' | 'quality'
+  // Detected once at startup. The status badge is static READY: no sampling
+  // loops, no animation frames, and no scroll listeners.
+  const PERF_KEY = 'tf_perf_mode';
   function getPerfMode() { try { return localStorage.getItem(PERF_KEY) || 'auto'; } catch { return 'auto'; } }
-  function setPerfMode(mode) { try { localStorage.setItem(PERF_KEY, mode); } catch {} applyPerfMode(mode, true); }
-  function applyPerfMode(mode, announce) {
+  function applyPerfMode() {
+    const mode = getPerfMode();
     const root = document.documentElement;
     const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     const small = window.innerWidth <= 860;
     const lowMemory = navigator.deviceMemory && navigator.deviceMemory <= 4;
-    let lite = false;
-    if (mode === 'smooth') lite = true;
-    else if (mode === 'quality') lite = false;
-    else lite = !!(prefersReduced || (coarse && small) || lowMemory); // auto
+    const lite = mode === 'smooth' ||
+      (mode !== 'quality' && (prefersReduced || (coarse && small) || lowMemory));
     root.classList.toggle('perf-lite', lite);
     root.dataset.perfMode = mode;
-    if (lite) {
-      const glow = document.querySelector('.cursor-glow');
-      if (glow) glow.classList.remove('show');
-    }
-    const badge = $('fpsBadge');
-    if (badge) {
-      badge.title = lite ? 'Performance mode: Smooth (click to switch)' : 'Performance mode: Quality (click to switch)';
-      badge.style.cursor = 'pointer';
-      const label = badge.querySelector('.fps-label');
-      if (label) label.textContent = lite ? 'FPS·SMOOTH' : 'FPS';
-    }
-    if (announce) showToast(lite ? 'Smooth mode enabled (lighter effects for higher FPS).' : 'Quality visuals enabled.', 'success');
-  }
-  function cyclePerfMode() {
-    const cur = getPerfMode();
-    const next = cur === 'auto' ? 'smooth' : cur === 'smooth' ? 'quality' : 'auto';
-    setPerfMode(next);
-  }
-  function initPerfMode() {
-    applyPerfMode(getPerfMode(), false);
-    const badge = $('fpsBadge');
-    if (badge) {
-      badge.addEventListener('click', cyclePerfMode);
-      badge.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cyclePerfMode(); } });
-      badge.setAttribute('role', 'button');
-      badge.setAttribute('tabindex', '0');
-      badge.setAttribute('aria-label', 'Toggle performance mode');
-    }
   }
 
-  // ----------------------------- FPS badge -----------------------------
-  // Short, bounded sampling bursts only — NO continuous idle requestAnimationFrame loop.
-  function sampleFps(sampleMs) {
-    return new Promise((resolve) => {
-      const start = performance.now();
-      let frames = 0;
-      function tick(now) {
-        frames++;
-        const elapsed = now - start;
-        if (elapsed >= sampleMs) { resolve(Math.round((frames * 1000) / elapsed)); return; }
-        requestAnimationFrame(tick);
-      }
-      requestAnimationFrame(tick);
-    });
-  }
-  function paintFps(fps) {
-    const badge = $('fpsBadge');
-    const value = $('fpsValue');
-    if (!badge || !value) return;
-    value.textContent = String(fps);
-    const dot = badge.querySelector('.fps-dot');
-    if (dot) {
-      dot.style.background = fps >= 50 ? '#4ADE80' : fps >= 30 ? '#FBBF24' : '#F87171';
-      dot.style.boxShadow = fps >= 50 ? '0 0 8px rgba(74,222,128,0.9)' : fps >= 30 ? '0 0 8px rgba(251,191,36,0.9)' : '0 0 8px rgba(248,113,113,0.9)';
-    }
-    // Auto-switch to smooth mode when a sample shows consistently low FPS.
-    const mode = getPerfMode();
-    if (mode === 'auto' && fps < 35 && !document.documentElement.classList.contains('perf-lite')) {
-      document.documentElement.classList.add('perf-lite');
-      const label = badge.querySelector('.fps-label');
-      if (label) label.textContent = 'FPS·SMOOTH';
-      showToast('Low FPS detected — switched to Smooth mode for higher FPS.', 'success');
-    }
-  }
-  function startFps() {
-    if (!$('fpsBadge') || !$('fpsValue')) return;
-    let sampling = false;
-    let lastSample = 0;
-    sampleFps(600).then(paintFps); // one short sample on load, then idle
-    const onActivity = () => {
-      const now = performance.now();
-      if (sampling || now - lastSample < 4000) return;
-      sampling = true;
-      lastSample = now;
-      sampleFps(500).then((fps) => { sampling = false; paintFps(fps); });
-    };
-    // Never sample during active scrolling — only after the scroll settles.
-    ['pointermove', 'keydown'].forEach((evt) => {
-      window.addEventListener(evt, onActivity, { passive: true });
-    });
-    let scrollIdle = 0;
-    window.addEventListener('scroll', () => {
-      clearTimeout(scrollIdle);
-      scrollIdle = setTimeout(() => { lastSample = 0; onActivity(); }, 700);
-    }, { passive: true });
-  }
   // ----------------------------- Submit tool -----------------------------
   async function handleSubmitTool(e) {
     e.preventDefault();
@@ -1470,28 +1237,29 @@
   function initHeader() {
     const header = $('siteHeader');
     const backToTop = $('backToTop');
-    let scrollRaf = 0;
-    let idleTimer = 0;
-    let wasScrolled = null;
-    let wasBackTop = null;
 
-    const applyScrollState = () => {
-      scrollRaf = 0;
-      const y = window.scrollY;
-      const scrolled = y > 10;
-      const showTop = y > 600;
-      // Only touch the DOM when the state actually changed.
-      if (scrolled !== wasScrolled) { header.classList.toggle('scrolled', scrolled); wasScrolled = scrolled; }
-      if (showTop !== wasBackTop) { backToTop.classList.toggle('show', showTop); wasBackTop = showTop; }
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => document.body.classList.remove('is-scrolling'), 140);
-    };
-    const onScroll = () => {
-      document.body.classList.add('is-scrolling');
-      if (!scrollRaf) scrollRaf = requestAnimationFrame(applyScrollState);
-    };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    applyScrollState();
+    // Two 1px sentinels replace scroll listeners entirely: state flips only
+    // when a sentinel crosses the viewport edge.
+    if ('IntersectionObserver' in window) {
+      const io = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          const passed = !entry.isIntersecting && entry.boundingClientRect.top < 0;
+          if (entry.target.dataset.scrollSentinel === 'header') header.classList.toggle('scrolled', passed);
+          if (entry.target.dataset.scrollSentinel === 'backtop') backToTop.classList.toggle('show', passed);
+        });
+      }, { threshold: 0 });
+      [['header', 10], ['backtop', 600]].forEach(([name, top]) => {
+        const s = document.createElement('div');
+        s.setAttribute('aria-hidden', 'true');
+        s.dataset.scrollSentinel = name;
+        s.style.cssText = 'position:absolute;left:0;width:1px;height:1px;pointer-events:none;opacity:0;top:' + top + 'px;';
+        document.body.appendChild(s);
+        io.observe(s);
+      });
+    } else {
+      header.classList.add('scrolled');
+      backToTop.classList.add('show');
+    }
 
     // mobile nav
     const toggle = $('mobileNavToggle');
@@ -1500,6 +1268,7 @@
       const open = nav.classList.toggle('open');
       toggle.setAttribute('aria-expanded', String(open));
     });
+    // Smooth scrolling is requested per-link; html scroll-behavior stays auto.
     qsa('[data-scroll]').forEach(link => {
       link.addEventListener('click', (e) => {
         const id = link.dataset.scroll;
@@ -1571,7 +1340,7 @@
 
     // load more
     $('btnLoadMore').addEventListener('click', () => {
-      state.visibleCount += 16;
+      state.visibleCount += 12;
       renderTools();
     });
 
@@ -1588,14 +1357,6 @@
     // recent clear
     $('btnClearRecent').addEventListener('click', clearRecent);
 
-    // auto tour
-    $('btnAutoTour').addEventListener('click', () => { if (state.tour.running) { stopTour(); } else { startTour(); } });
-    $('hudStop').addEventListener('click', stopTour);
-    $('hudPause').addEventListener('click', toggleTourPause);
-    $('hudSpeed').addEventListener('click', cycleTourSpeed);
-    window.addEventListener('wheel', markUserScrollIntent, { passive: true });
-    window.addEventListener('touchstart', markUserScrollIntent, { passive: true });
-    window.addEventListener('keydown', (e) => { if (['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(e.key)) markUserScrollIntent(); });
 
     // footer auth links
     $('footerSignIn').addEventListener('click', () => openAuthModal('login'));
@@ -1670,9 +1431,7 @@
     initControls();
     initModals();
     initSubmitForm();
-    initPerfMode();
-    initSpotlightCards(document);
-    startFps();
+    applyPerfMode();
     loadRecent();
 
     // restore view

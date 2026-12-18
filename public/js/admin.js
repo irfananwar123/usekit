@@ -57,10 +57,19 @@
     showAdminError(msg);
   }
 
+  function apiBase() { return String(window.USEKIT_API_BASE || '').replace(/\/+$/, ''); }
+  function apiUrl(path) {
+    const p = String(path || '');
+    if (/^https?:\/\//i.test(p)) return p;
+    const base = apiBase();
+    return base ? base + (p.startsWith('/') ? p : '/' + p) : p;
+  }
+
   function api(path, options = {}) {
-    const opts = { headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin', ...options };
-    if (opts.body && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
-    return fetch(path, opts).then(async (res) => {
+    const opts = { headers: { 'Content-Type': 'application/json' }, credentials: 'include', ...options };
+    const isPlainObject = opts.body && typeof opts.body === 'object' && !(opts.body instanceof FormData) && !(opts.body instanceof Blob) && !(opts.body instanceof URLSearchParams);
+    if (isPlainObject && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
+    return fetch(apiUrl(path), opts).then(async (res) => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const err = new Error(data.error || 'Request failed');

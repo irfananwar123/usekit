@@ -23,12 +23,12 @@
   --gold: #F6C76E;
 
   /* Glass */
-  --glass-bg: rgba(10, 18, 38, 0.72);
-  --glass-bg-strong: rgba(12, 22, 46, 0.88);
+  --glass-bg: rgba(9, 17, 38, 0.96);
+  --glass-bg-strong: rgba(9, 17, 38, 0.98);
   --glass-border: rgba(148, 163, 184, 0.16);
   --glass-border-hover: rgba(125, 211, 252, 0.42);
   --glass-highlight: rgba(255, 255, 255, 0.10);
-  --glass-shadow: 0 10px 40px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0,0,0,0.2);
+  --glass-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 
   /* Radii & layout */
   --radius: 20px;
@@ -52,7 +52,7 @@
 }
 
 html {
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
@@ -160,7 +160,6 @@ table {
 .beam {
   position: absolute;
   border-radius: 999px;
-  /* filter: blur(1px); perf */
   transform-origin: top right;
   pointer-events: none;
 }
@@ -171,13 +170,11 @@ table {
   width: 760px;
   height: 1200px;
   background: linear-gradient(180deg,
-    rgba(125, 211, 252, 0.28) 0%,
-    rgba(56, 189, 248, 0.16) 20%,
-    rgba(29, 107, 255, 0.08) 45%,
-    transparent 75%);
+    rgba(29, 107, 255, 0.16) 0%,
+    rgba(56, 189, 248, 0.10) 28%,
+    transparent 65%);
   transform: rotate(-28deg);
-  /* filter: blur(2px); perf */
-  opacity: 0.95;
+  opacity: 0.9;
 }
 .beam-a::before,
 .beam-a::after {
@@ -187,7 +184,6 @@ table {
   bottom: 0;
   width: 2px;
   background: linear-gradient(180deg, rgba(165, 230, 255, 0.9), rgba(56,189,248,0.0));
-  /* filter: blur(0.5px); perf */
   opacity: 0.8;
 }
 .beam-a::before { left: 28%; }
@@ -251,13 +247,11 @@ table {
   right: 0;
   z-index: 100;
   padding: 14px 0;
-  background: rgba(11, 19, 39, 0.94);
+  background: #091126;
   border-bottom: 1px solid rgba(148, 163, 184, 0.08);
-  transition: background 200ms ease, box-shadow 200ms ease;
 }
 .site-header.scrolled {
-  background: rgba(11, 19, 39, 0.96);
-  box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+  border-bottom-color: rgba(125, 211, 252, 0.22);
 }
 
 .nav-wrap {
@@ -283,7 +277,7 @@ table {
   border-radius: 12px;
   background: linear-gradient(180deg, rgba(56,189,248,0.18), rgba(29,107,255,0.10));
   border: 1px solid rgba(125, 211, 252, 0.22);
-  box-shadow: 0 0 0 1px rgba(255,255,255,0.04), 0 8px 24px rgba(29,107,255,0.25);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   color: #7DD3FC;
 }
 .brand-name {
@@ -451,21 +445,20 @@ table {
 .btn-primary {
   background: linear-gradient(180deg, #3B82F6 0%, #1D6BFF 100%);
   color: #FFFFFF;
-  box-shadow: 0 8px 24px rgba(29, 107, 255, 0.35), inset 0 1px 0 rgba(255,255,255,0.25);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .btn-primary:hover {
-  box-shadow: 0 10px 32px rgba(29, 107, 255, 0.5), inset 0 1px 0 rgba(255,255,255,0.3);
-  filter: saturate(1.05);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 
 .btn-white {
   background: #FFFFFF;
   color: #1D6BFF;
-  box-shadow: 0 6px 20px rgba(0,0,0,0.18);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .btn-white:hover {
   background: #F3F8FF;
-  box-shadow: 0 8px 26px rgba(0,0,0,0.24);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 
 .btn-glass {
@@ -616,7 +609,6 @@ table {
   inset: -5px;
   border-radius: 50%;
   border: 1px solid rgba(74, 222, 128, 0.55);
-  animation: pulseRing 1.8s ease-out infinite;
 }
 @keyframes pulseRing {
   0% { transform: scale(0.7); opacity: 0.9; }
@@ -710,7 +702,7 @@ table {
 
 /* ----------------------------- Glass cards ----------------------------- */
 .glass-card {
-  background: linear-gradient(160deg, rgba(14, 24, 50, 0.96), rgba(11, 19, 39, 0.94));
+  background: rgba(9, 17, 38, 0.96);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius);
   box-shadow: var(--glass-shadow);
@@ -728,45 +720,26 @@ table {
   z-index: 2;
 }
 
-/* Hover spotlight (cards that opt in) */
+/* Lightweight hover feedback: pure CSS, desktop-only. No JS pointer loop
+   and no per-pointer gradient repaint. */
 .spotlight-card {
-  --mx: 50%;
-  --my: 50%;
-  transition: transform 220ms cubic-bezier(0.16,1,0.3,1), border-color 220ms ease, box-shadow 220ms ease;
-  transform: translate3d(0,0,0);
-  backface-visibility: hidden;
+  transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
 }
-.spotlight-card:hover { will-change: transform; }
-.spotlight-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(220px circle at var(--mx) var(--my), rgba(125, 211, 252, 0.14), transparent 58%);
-  opacity: 0;
-  transition: opacity 220ms ease;
-  pointer-events: none;
-  z-index: 1;
+@media (hover: hover) and (pointer: fine) {
+  .spotlight-card:hover,
+  .tool-card:hover,
+  .recent-card:hover,
+  .top-app-card:hover,
+  .featured-app-card:hover {
+    transform: translateY(-3px);
+  }
+  .spotlight-card:hover { border-color: var(--glass-border-hover); }
 }
-.spotlight-card:hover {
-  border-color: var(--glass-border-hover);
-  box-shadow: 0 14px 36px rgba(0,0,0,0.36), 0 0 0 1px rgba(125,211,252,0.08);
-}
-.spotlight-card:hover::after { opacity: 1; }
 
-/* Performance mode: reduce expensive glass/blur effects */
-.perf-lite .glass-card {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  background: rgba(12, 20, 42, 0.94);
-}
-.perf-lite .site-header {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  background: rgba(6, 13, 36, 0.96);
-}
-.perf-lite .spotlight-card::after { display: none !important; }
+/* Performance mode: solid surfaces only (no glass blur effects). */
+.perf-lite .glass-card { background: #091126; }
+.perf-lite .site-header { background: #091126; }
 .perf-lite .beam, .perf-lite .noise { display: none !important; }
-.perf-lite .hero-floats { opacity: 0.7; }
 
 /* ----------------------------- Bento strip ----------------------------- */
 .bento-strip-section {
@@ -816,7 +789,7 @@ table {
 .live-badge-dot {
   width: 6px; height: 6px; border-radius: 50%;
   background: #4ADE80;
-  box-shadow: 0 0 10px rgba(74,222,128,0.9);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   animation: pulseDot 1.8s ease-in-out infinite;
 }
 @keyframes pulseDot {
@@ -883,7 +856,6 @@ table {
   stroke-dasharray: 326.7;
   stroke-dashoffset: 326.7;
   transition: stroke-dashoffset 1.4s cubic-bezier(0.16, 1, 0.3, 1);
-  filter: drop-shadow(0 0 6px rgba(56,189,248,0.55));
 }
 .growth-ring-inner {
   position: absolute;
@@ -945,7 +917,7 @@ table {
 }
 .mini-bars span:last-child {
   background: linear-gradient(180deg, #A7EBFF, #2F7BFF);
-  box-shadow: 0 0 14px rgba(56,189,248,0.35);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 
 /* Featured card */
@@ -969,7 +941,7 @@ table {
   justify-content: center;
   position: relative;
   overflow: hidden;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 10px 30px rgba(0,0,0,0.2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .featured-tool-visual::before {
   content: '';
@@ -977,7 +949,6 @@ table {
   width: 120px; height: 120px;
   border-radius: 50%;
   background: radial-gradient(circle at 30% 30%, rgba(125,211,252,0.45), rgba(29,107,255,0.05) 70%);
-  /* filter: blur(2px); perf */
   top: 10px; left: 10px;
 }
 .featured-tool-logo {
@@ -988,7 +959,7 @@ table {
   position: relative;
   z-index: 2;
   background: rgba(255,255,255,0.06);
-  box-shadow: 0 10px 28px rgba(0,0,0,0.28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .featured-tool-logo-fallback {
   width: 72px; height: 72px; border-radius: 20px;
@@ -998,7 +969,7 @@ table {
   font-size: 1.8rem; font-weight: 800; color: #EAF6FF;
   background: linear-gradient(135deg, #3B82F6, #1D6BFF);
   position: relative; z-index: 2;
-  box-shadow: 0 10px 28px rgba(29,107,255,0.35);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .featured-tool-info { flex: 1; min-width: 0; padding-top: 4px; }
 .featured-tool-category {
@@ -1257,7 +1228,7 @@ table {
   color: #FFE7A3;
   background: rgba(246,199,110,0.12);
   border-color: rgba(246,199,110,0.30);
-  box-shadow: 0 0 18px rgba(246,199,110,0.12);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .rank-badge.rank-2 {
   color: #DCEBFF;
@@ -1293,7 +1264,7 @@ table {
   display: grid;
   place-items: center;
   overflow: hidden;
-  box-shadow: 0 8px 18px rgba(0,0,0,0.2);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   position: relative;
 }
 .app-icon img {
@@ -1393,7 +1364,7 @@ table {
 .meta-dot {
   width: 7px; height: 7px; border-radius: 50%;
   background: #7DD3FC;
-  box-shadow: 0 0 10px rgba(125,211,252,0.9);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 
 .directory-toolbar {
@@ -1554,7 +1525,7 @@ table {
   color: #F2F8FF;
   background: rgba(29,107,255,0.20);
   border-color: rgba(96, 165, 250, 0.45);
-  box-shadow: 0 0 0 1px rgba(96,165,250,0.12), 0 8px 18px rgba(29,107,255,0.18);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .category-pill .count {
   margin-left: 6px;
@@ -1709,7 +1680,7 @@ table {
   overflow: hidden;
   display: grid;
   place-items: center;
-  box-shadow: 0 8px 20px rgba(0,0,0,0.22);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .tool-icon img {
   width: 100%;
@@ -2224,9 +2195,7 @@ select.input option { background: #0A1430; color: #EEF4FF; }
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(2, 6, 16, 0.62);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(3, 6, 17, 0.94);
   display: none;
   align-items: center;
   justify-content: center;
@@ -2284,7 +2253,7 @@ select.input option { background: #0A1430; color: #EEF4FF; }
   background: rgba(255,255,255,0.05);
   border: 1px solid rgba(148,163,184,0.14);
   overflow: hidden;
-  box-shadow: 0 14px 30px rgba(0,0,0,0.28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .app-detail-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .app-detail-icon .tool-icon-fallback { font-size: 2rem; border-radius: 0; }
@@ -2594,7 +2563,7 @@ select.input option { background: #0A1430; color: #EEF4FF; }
   border-radius: 14px;
   background: rgba(12, 22, 46, 0.94);
   border: 1px solid rgba(125, 211, 252, 0.22);
-  box-shadow: 0 14px 40px rgba(0,0,0,0.4);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   color: #EAF4FF;
   font-size: 0.86rem;
   line-height: 1.6;
@@ -2604,59 +2573,6 @@ select.input option { background: #0A1430; color: #EEF4FF; }
 .toast.success { border-color: rgba(74,222,128,0.28); color: #D1FAE5; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(12px) scale(0.96); } to { opacity: 1; transform: translateY(0) scale(1); } }
 @keyframes toastOut { from { opacity: 1; transform: translateY(0) scale(1); } to { opacity: 0; transform: translateY(10px) scale(0.96); } }
-
-/* ----------------------------- Auto-scroll HUD ----------------------------- */
-.scroll-hud {
-  position: fixed;
-  left: 24px;
-  bottom: 24px;
-  z-index: 120;
-  display: none;
-}
-.scroll-hud.show { display: block; }
-.scroll-hud-inner {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 10px 12px 10px 14px;
-  border-radius: 14px;
-  background: rgba(10, 18, 38, 0.92);
-}
-.scroll-hud-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: #E6F1FF;
-}
-.scroll-hud-dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  background: #4ADE80;
-  box-shadow: 0 0 10px rgba(74,222,128,0.9);
-  animation: pulseDot 1.2s ease-in-out infinite;
-}
-.scroll-hud-label { color: #BFD3EA; }
-.scroll-hud-speed {
-  font-family: var(--font-mono);
-  color: #7DD3FC;
-  font-size: 0.72rem;
-  min-width: 24px;
-}
-.scroll-hud-actions { display: inline-flex; align-items: center; gap: 6px; }
-.hud-btn {
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 0.72rem;
-  font-weight: 600;
-  color: #D6E7FA;
-  background: rgba(255,255,255,0.05);
-  border: 1px solid rgba(148,163,184,0.12);
-  transition: all var(--transition);
-}
-.hud-btn:hover { background: rgba(255,255,255,0.1); color: #fff; }
-.hud-btn-stop { color: #FCA5A5; }
-.hud-btn-stop:hover { background: rgba(239,68,68,0.12); border-color: rgba(239,68,68,0.25); }
 
 /* ----------------------------- Back to top ----------------------------- */
 .back-to-top {
@@ -2669,7 +2585,7 @@ select.input option { background: #0A1430; color: #EEF4FF; }
   background: rgba(10, 18, 38, 0.9);
   border: 1px solid rgba(148,163,184,0.18);
   color: #DCEBFF;
-  box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   z-index: 120;
   opacity: 0;
   transform: translateY(10px);
@@ -2703,13 +2619,13 @@ select.input option { background: #0A1430; color: #EEF4FF; }
   font-family: var(--font-mono);
   font-size: 0.66rem;
   color: #9CB2CE;
-  box-shadow: 0 8px 20px rgba(0,0,0,0.22);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   user-select: none;
 }
 .fps-dot {
   width: 6px; height: 6px; border-radius: 50%;
   background: #4ADE80;
-  box-shadow: 0 0 8px rgba(74,222,128,0.9);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 .fps-value { color: #DFF0FF; min-width: 22px; text-align: right; }
 
@@ -2740,7 +2656,7 @@ select.input option { background: #0A1430; color: #EEF4FF; }
   overflow: hidden;
   background: rgba(255,255,255,0.05);
   border: 1px solid rgba(148,163,184,0.14);
-  box-shadow: 0 14px 30px rgba(0,0,0,0.28);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   display: grid; place-items: center;
 }
 .tool-detail-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -2842,7 +2758,7 @@ select.input option { background: #0A1430; color: #EEF4FF; }
     background: rgba(11, 19, 39, 0.97);
     border: 1px solid rgba(148,163,184,0.14);
     border-radius: 16px;
-    box-shadow: 0 16px 40px rgba(0,0,0,0.35);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
   }
   .nav-links.open { display: flex; }
   .nav-link { padding: 12px 10px; }
@@ -2876,8 +2792,6 @@ select.input option { background: #0A1430; color: #EEF4FF; }
   .rating-big { text-align: left; min-width: 0; padding: 0; }
   .form-grid { grid-template-columns: 1fr; }
   .review-form-row { flex-direction: column; }
-  .scroll-hud { left: 16px; right: 16px; bottom: 16px; }
-  .scroll-hud-inner { justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .back-to-top { right: 16px; bottom: 16px; }
   .fps-badge { right: 16px; bottom: 72px; }
   .footer-links-col { gap: 28px; }
@@ -2914,58 +2828,26 @@ select.input option { background: #0A1430; color: #EEF4FF; }
   }
 }
 
-/* ===================== Advanced scroll performance ===================== */
-/* Skip layout + paint for sections far outside the viewport. The `auto` keyword
-   remembers the last real size, so the scrollbar stays stable. */
+/* ===================== Scroll performance ===================== */
+/* Offscreen sections and cards skip layout + paint. A fixed intrinsic size
+   keeps the scrollbar stable while sizes are unknown. */
 .section.bento-strip-section,
 .section.top-apps-section,
 .section.directory-section,
 .section.recently-section,
 .section.submit-section,
-.section.faq-section {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 720px;
-}
+.section.faq-section,
 .tool-card,
 .recent-card,
 .top-app-card,
 .featured-app-card {
+  contain: layout style paint;
   content-visibility: auto;
-  contain-intrinsic-size: auto 228px;
+  contain-intrinsic-size: 280px;
 }
 
-/* ONE composited glow follows the pointer instead of repainting a radial-gradient
-   background on every card on every pointermove. */
-.cursor-glow {
-  position: fixed;
-  top: 0; left: 0;
-  width: 320px; height: 320px;
-  margin-left: -160px; margin-top: -160px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(125, 211, 252, 0.16), rgba(29, 107, 255, 0.06) 45%, transparent 70%);
-  pointer-events: none;
-  z-index: 60;
-  opacity: 0;
-  transform: translate3d(-9999px, -9999px, 0);
-  transition: opacity 160ms ease;
-  will-change: transform, opacity;
+/* Decorative hero motion is desktop-only and pauses once the hero is offscreen. */
+@media (hover: none), (pointer: coarse) {
+  .float-obj { animation: none !important; }
 }
-.cursor-glow.show { opacity: 1; }
-.spotlight-card::after { display: none !important; }
-
-/* Permanent will-change on every card wastes GPU memory; promote only on hover. */
-.tool-card { will-change: auto; }
-.tool-card:hover,
-.tool-card:focus-within { will-change: transform; }
-
-/* Decorative infinite animations pause while scrolling or when the hero is offscreen. */
-body.is-scrolling .float-obj,
-body.is-scrolling .pulse-dot,
-body.is-scrolling .pulse-dot::after,
-body.hero-offscreen .float-obj {
-  animation-play-state: paused !important;
-}
-body.is-scrolling .cursor-glow { opacity: 0 !important; }
-
-/* Wheel/touch scrolling should never be interpolating; nav links still request smooth explicitly. */
-html { scroll-behavior: auto; }
+body.hero-offscreen .float-obj { animation-play-state: paused !important; }

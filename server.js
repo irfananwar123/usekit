@@ -9,6 +9,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
+const cors = require('cors');
 const { db, slugify, nowISO } = require('./db');
 
 const app = express();
@@ -18,7 +19,50 @@ const SESSION_SECRET = process.env.SESSION_SECRET || 'dev-insecure-session-secre
 const SESSION_COOKIE = 'tf_session';
 const SESSION_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 
+// ---- CORS / cross-site config (InfinityFree frontend -> Render backend) ----
+function parseOriginList(value) {
+  return String(value || '')
+    .split(',')
+    .map((s) => s.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+const DEFAULT_ALLOWED_ORIGINS = ['https://usekit.site.je', 'https://www.usekit.site.je'];
+const ALLOWED_ORIGINS = Array.from(new Set([
+  ...DEFAULT_ALLOWED_ORIGINS,
+  ...parseOriginList(process.env.FRONTEND_URL),
+  ...parseOriginList(process.env.FRONTEND_URLS),
+  ...parseOriginList(process.env.CORS_ORIGINS)
+]));
+function isAllowedOrigin(origin) {
+  return !origin || ALLOWED_ORIGINS.includes(String(origin).replace(/\/+$/, ''));
+}
+const corsOptions = {
+  origin(origin, cb) {
+    // Allow requests with no Origin (server-to-server, curl, same-origin/non-browser).
+    if (!origin) return cb(null, true);
+    if (isAllowedOrigin(origin)) return cb(null, true);
+    // Deny without throwing an internal server error; browser will see missing CORS headers.
+    return cb(null, false);
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  optionsSuccessStatus: 204,
+  maxAge: 86400
+};
+
+const COOKIE_SECURE = String(process.env.COOKIE_SECURE || '').toLowerCase() === 'true'
+  ? true
+  : String(process.env.COOKIE_SECURE || '').toLowerCase() === 'false'
+    ? false
+    : IS_PROD;
+const COOKIE_SAMESITE_RAW = String(process.env.COOKIE_SAME_SITE || (IS_PROD ? 'none' : 'lax')).toLowerCase();
+const COOKIE_SAMESITE = ['lax', 'strict', 'none'].includes(COOKIE_SAMESITE_RAW) ? COOKIE_SAMESITE_RAW : 'lax';
+const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN ? String(process.env.COOKIE_DOMAIN).trim() : undefined;
+
 app.set('trust proxy', 1);
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json({ limit: '300kb' }));
 app.use(express.urlencoded({ extended: false }));
 app.use(cookieParser());
@@ -124,18 +168,28 @@ function verifySession(token) {
   }
 }
 
-function setSessionCookie(res, userId) {
-  const token = signSession({ uid: userId, exp: Date.now() + SESSION_MAX_AGE_MS });
-  res.cookie(SESSION_COOKIE, token, {
+function sessionCookieOptions() {
+  const opts = {
     httpOnly: true,
-    sameSite: 'lax',
-    secure: IS_PROD,
+    secure: COOKIE_SECURE,
+    sameSite: COOKIE_SAMESITE,
     maxAge: SESSION_MAX_AGE_MS,
     path: '/'
-  });
+  };
+  if (COOKIE_DOMAIN) opts.domain = COOKIE_DOMAIN;
+  return opts;
 }
+
+function setSessionCookie(res, userId) {
+  const token = signSession({ uid: userId, exp: Date.now() + SESSION_MAX_AGE_MS });
+  res.cookie(SESSION_COOKIE, token, sessionCookieOptions());
+}
+
 function clearSessionCookie(res) {
-  res.clearCookie(SESSION_COOKIE, { httpOnly: true, sameSite: 'lax', secure: IS_PROD, path: '/' });
+  const opts = sessionCookieOptions();
+  delete opts.maxAge;
+  // clearCookie must mirror attributes used to set the cookie
+  res.clearCookie(SESSION_COOKIE, opts);
 }
 
 async function getAuthUser(req) {
@@ -337,7 +391,7 @@ async function seedToolsIfNeeded() {
 /* ----------------------------- Public API ----------------------------- */
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, mode: db.mode, time: new Date().toISOString() });
+  res.json({ ok: true, mode: db.mode, time: new Date().toISOString(), cors: { allowedOrigins: ALLOWED_ORIGINS }, cookies: { secure: COOKIE_SECURE, sameSite: COOKIE_SAMESITE } });
 });
 
 // Auth
@@ -842,7 +896,7 @@ function renderToolPage(tool, baseUrl) {
     <div class="container nav-wrap">
       <a class="brand" href="/" aria-label="UseKit home">
         <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 16.9 6.2 20l1.1-6.6L2.6 8.8l6.5-.9L12 2z" fill="url(#g)"/><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7DD3FC"/><stop offset="100%" stop-color="#1D6BFF"/></linearGradient></defs></svg></span>
-        <span class="brand-name">Tools <span class="brand-accent">Free</span></span>
+        <span class="brand-name">Use<span class="brand-accent">Kit</span></span>
       </a>
       <nav class="nav-links">
         <a href="/">Home</a>
@@ -899,8 +953,10 @@ function renderToolPage(tool, baseUrl) {
       if(btn){
         btn.addEventListener('click', function(){
           var id = btn.getAttribute('data-tool-id');
-          try { navigator.sendBeacon('/api/tools/' + id + '/click', new Blob(['{}'], {type:'application/json'})); } catch(e) {
-            fetch('/api/tools/' + id + '/click', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', keepalive:true }).catch(function(){});
+          var apiBase = ""; // same-origin for server-rendered tool pages
+      var clickUrl = (apiBase || '') + '/api/tools/' + id + '/click';
+      try { var sent = navigator.sendBeacon && navigator.sendBeacon(clickUrl, new Blob(['{}'], {type:'application/json'})); if(!sent) throw new Error('beacon_not_sent'); } catch(e) {
+            fetch(clickUrl, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', credentials:'include', keepalive:true }).catch(function(){});
           }
         });
       }
@@ -963,7 +1019,26 @@ app.get('*', (req, res) => {
 
 /* ----------------------------- Start ----------------------------- */
 
+function validateProductionConfig() {
+  const warnings = [];
+  if (IS_PROD) {
+    if (!process.env.SESSION_SECRET || SESSION_SECRET === 'dev-insecure-session-secret-change-me') {
+      throw new Error('SESSION_SECRET must be set to a strong secret in production.');
+    }
+    if (COOKIE_SAMESITE === 'none' && !COOKIE_SECURE) {
+      throw new Error('COOKIE_SECURE must be true when COOKIE_SAME_SITE=none (required by browsers).');
+    }
+    if (!process.env.FRONTEND_URL && !process.env.FRONTEND_URLS && !process.env.CORS_ORIGINS) {
+      warnings.push('FRONTEND_URL/FRONTEND_URLS not set; defaulting to https://usekit.site.je (+www).');
+    }
+  }
+  warnings.forEach((w) => console.warn('[config]', w));
+  console.log('[config] CORS allowed origins:', ALLOWED_ORIGINS.join(', '));
+  console.log('[config] Cookie secure=%s sameSite=%s domain=%s', COOKIE_SECURE, COOKIE_SAMESITE, COOKIE_DOMAIN || '(host-only)');
+}
+
 async function start() {
+  validateProductionConfig();
   await db.init();
   await seedAdminUser();
   await seedToolsIfNeeded();
