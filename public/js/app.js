@@ -1,4 +1,4 @@
-/**
+﻿/**
  * app.js - UseKit storefront
  * Handles: data loading, auth, rendering, search/filter/sort, pins, reviews,
  * modal, auto-scroll tour, FPS badge, spotlight/tilt, and submit flow.
@@ -19,7 +19,7 @@
     sort: 'featured',
     view: 'grid',
     quick: '', // 'top' | 'new' | 'pinned' | ''
-    visibleCount: 16,
+    visibleCount: (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? 8 : 12,
     activeToolId: null,
     activeToolReviews: [],
     // auto scroll
@@ -29,6 +29,8 @@
   };
 
   const TOUR_SPEEDS = [0.55, 1.0, 1.7]; // px per ms (scaled by delta)
+  // Render fewer cards initially for smoother first paint on low-end devices
+  const INITIAL_VISIBLE = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ? 8 : 12;
   const TOUR_LABELS = ['1X', '2X', '3X'];
   const RECENT_KEY = 'tf_recent_tools';
   const PINS_KEY = 'tf_guest_pins';
@@ -456,7 +458,7 @@
 
   function setCategory(cat) {
     state.category = cat;
-    state.visibleCount = 16;
+    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
     applyFilters();
     renderCategoryPills();
     renderActiveFilters();
@@ -466,7 +468,7 @@
 
   function setTag(tag) {
     state.tag = (state.tag === tag) ? '' : tag;
-    state.visibleCount = 16;
+    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
     applyFilters();
     renderTagBar();
     renderActiveFilters();
@@ -484,7 +486,7 @@
     }
     const sortSel = $('sortSelect');
     if (sortSel) sortSel.value = state.sort;
-    state.visibleCount = 16;
+    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
     applyFilters();
     renderQuickFilters();
     renderActiveFilters();
@@ -505,7 +507,7 @@
 
   function setSearch(value) {
     state.search = value;
-    state.visibleCount = 16;
+    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
     applyFilters();
     renderActiveFilters();
     renderTools();
@@ -518,7 +520,7 @@
     state.search = '';
     state.quick = '';
     state.sort = 'featured';
-    state.visibleCount = 16;
+    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
     $('searchInput').value = '';
     $('sortSelect').value = 'featured';
     applyFilters();
@@ -662,9 +664,9 @@
     const half = (avg - full) >= 0.4 && full < 5;
     let out = '';
     for (let i = 0; i < 5; i++) {
-      if (i < full) out += '★';
-      else if (i === full && half) out += '★'; // simple: round visually
-      else out += '☆';
+      if (i < full) out += 'â˜…';
+      else if (i === full && half) out += 'â˜…'; // simple: round visually
+      else out += 'â˜†';
     }
     return out;
   }
@@ -701,17 +703,17 @@
     const wrap = $('activeFilters');
     const chips = [];
     if (state.category && state.category !== 'All') {
-      chips.push(`<span class="active-filter-chip">Category: ${escapeHtml(state.category)} <button data-clear="category" aria-label="Clear category">×</button></span>`);
+      chips.push(`<span class="active-filter-chip">Category: ${escapeHtml(state.category)} <button data-clear="category" aria-label="Clear category">Ã—</button></span>`);
     }
     if (state.tag) {
-      chips.push(`<span class="active-filter-chip">Tag: #${escapeHtml(state.tag)} <button data-clear="tag" aria-label="Clear tag">×</button></span>`);
+      chips.push(`<span class="active-filter-chip">Tag: #${escapeHtml(state.tag)} <button data-clear="tag" aria-label="Clear tag">Ã—</button></span>`);
     }
     if (state.search) {
-      chips.push(`<span class="active-filter-chip">Search: ${escapeHtml(state.search)} <button data-clear="search" aria-label="Clear search">×</button></span>`);
+      chips.push(`<span class="active-filter-chip">Search: ${escapeHtml(state.search)} <button data-clear="search" aria-label="Clear search">Ã—</button></span>`);
     }
     if (state.quick) {
       const label = state.quick === 'pinned' ? 'Pinned' : state.quick === 'new' ? 'New Apps' : 'Top Apps';
-      chips.push(`<span class="active-filter-chip">${label} <button data-clear="quick" aria-label="Clear filter">×</button></span>`);
+      chips.push(`<span class="active-filter-chip">${label} <button data-clear="quick" aria-label="Clear filter">Ã—</button></span>`);
     }
     wrap.innerHTML = chips.join('');
     qsa('[data-clear]', wrap).forEach(btn => {
@@ -721,7 +723,7 @@
         if (k === 'tag') state.tag = '';
         if (k === 'search') { state.search = ''; $('searchInput').value = ''; }
         if (k === 'quick') { state.quick = ''; }
-        state.visibleCount = 16;
+        state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
         applyFilters();
         renderAll();
         syncUrlState();
@@ -759,7 +761,7 @@
           <p class="top-app-desc">${escapeHtml(tool.description)}</p>
           <div class="top-app-footer">
             <div class="mini-meta">
-              <span><span class="star-inline">★</span>${r.avg.toFixed(1)}</span>
+              <span><span class="star-inline">â˜…</span>${r.avg.toFixed(1)}</span>
               ${badge}
             </div>
             <span class="arrow-link" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
@@ -824,7 +826,7 @@
         <div class="tool-tags">${tags}</div>
         <div class="tool-card-bottom">
           <div class="tool-meta">
-            <span title="Rating"><span class="meta-star">★</span>${r.avg.toFixed(1)}</span>
+            <span title="Rating"><span class="meta-star">â˜…</span>${r.avg.toFixed(1)}</span>
             <span title="Launches">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="vertical-align:-1px"><path d="M15 3h6v6M10 14 21 3M18 13v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
               ${formatNumber(tool.clicks)}
@@ -952,7 +954,7 @@
           <h2 class="app-detail-name" id="appModalTitle">${escapeHtml(tool.name)}</h2>
           <p class="app-detail-desc">${escapeHtml(tool.description)}</p>
           <div class="app-detail-meta">
-            <span><span class="meta-star">★</span> ${r.avg.toFixed(1)} (${formatNumber(r.count)} ratings)</span>
+            <span><span class="meta-star">â˜…</span> ${r.avg.toFixed(1)} (${formatNumber(r.count)} ratings)</span>
             <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="vertical-align:-1px"><path d="M15 3h6v6M10 14 21 3M18 13v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg> ${formatNumber(tool.clicks)} launches</span>
             <span class="mono">${escapeHtml(domain)}</span>
           </div>
@@ -1036,7 +1038,7 @@
               <div class="review-date">${escapeHtml(dateLabel)}</div>
             </div>
           </div>
-          <div class="review-stars" aria-label="${rev.rating} out of 5 stars">${'★'.repeat(rev.rating)}${'☆'.repeat(5 - rev.rating)}</div>
+          <div class="review-stars" aria-label="${rev.rating} out of 5 stars">${'â˜…'.repeat(rev.rating)}${'â˜†'.repeat(5 - rev.rating)}</div>
         </div>
         <p class="review-text">${escapeHtml(rev.comment || '')}</p>
         <div class="review-actions">
@@ -1062,7 +1064,7 @@
       <form class="review-form" id="reviewForm" novalidate>
         <div class="review-form-title">Write a review</div>
         <div class="star-picker" id="starPicker" aria-label="Choose rating">
-          ${[1,2,3,4,5].map(n => `<button type="button" class="star-pick" data-star="${n}" aria-label="${n} star${n>1?'s':''}">★</button>`).join('')}
+          ${[1,2,3,4,5].map(n => `<button type="button" class="star-pick" data-star="${n}" aria-label="${n} star${n>1?'s':''}">â˜…</button>`).join('')}
         </div>
         <input type="hidden" name="rating" id="reviewRating" value="5" />
         <div class="review-form-row">
@@ -1195,6 +1197,11 @@
 
   // ----------------------------- Spotlight / tilt -----------------------------
   function initSpotlightCards(root = document) {
+    // Skip expensive per-card pointer tracking on coarse pointers / reduced-motion / perf-lite mode
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    if (reduce || coarse || document.documentElement.classList.contains('perf-lite')) return;
+
     const cards = qsa('.spotlight-card', root);
     cards.forEach(card => {
       if (card.dataset.spotlightBound === '1') return;
@@ -1203,37 +1210,39 @@
       let raf = 0;
       let rect = null;
       let px = 0, py = 0;
+      let active = false;
 
       const update = () => {
         raf = 0;
-        if (!rect) return;
+        if (!active || !rect) return;
         const x = px - rect.left;
         const y = py - rect.top;
-        card.style.setProperty('--mx', `${x}px`);
-        card.style.setProperty('--my', `${y}px`);
-        // subtle tilt (lerped-ish via small factor)
-        const rx = ((y / rect.height) - 0.5) * -5;
-        const ry = ((x / rect.width) - 0.5) * 5;
-        card.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translate3d(0,-2px,0)`;
+        card.style.setProperty('--mx', x.toFixed(1) + 'px');
+        card.style.setProperty('--my', y.toFixed(1) + 'px');
+        // subtle tilt (kept small to avoid layout/paint jank)
+        const rx = ((y / rect.height) - 0.5) * -3;
+        const ry = ((x / rect.width) - 0.5) * 3;
+        card.style.transform = 'perspective(900px) rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg) translate3d(0,-2px,0)';
       };
 
+      const onEnter = () => { active = true; rect = card.getBoundingClientRect(); };
       const onMove = (e) => {
-        rect = card.getBoundingClientRect();
-        px = e.clientX;
-        py = e.clientY;
+        if (!active) return;
+        px = e.clientX; py = e.clientY;
         if (!raf) raf = requestAnimationFrame(update);
       };
       const onLeave = () => {
+        active = false;
         if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        rect = null;
         card.style.transform = '';
         card.style.removeProperty('--mx');
         card.style.removeProperty('--my');
       };
 
+      card.addEventListener('pointerenter', onEnter);
       card.addEventListener('pointermove', onMove);
       card.addEventListener('pointerleave', onLeave);
-      card.addEventListener('pointerdown', () => { card.style.transitionDuration = '120ms'; });
-      card.addEventListener('pointerup', () => { card.style.transitionDuration = ''; });
     });
   }
 
@@ -1301,13 +1310,56 @@
     state.tour.lastUserWheel = performance.now();
   }
 
+  // ----------------------------- Performance mode -----------------------------
+  const PERF_KEY = 'tf_perf_mode'; // 'auto' | 'smooth' | 'quality'
+  function getPerfMode() { try { return localStorage.getItem(PERF_KEY) || 'auto'; } catch { return 'auto'; } }
+  function setPerfMode(mode) { try { localStorage.setItem(PERF_KEY, mode); } catch {} applyPerfMode(mode, true); }
+  function applyPerfMode(mode, announce) {
+    const root = document.documentElement;
+    const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    const small = window.innerWidth <= 860;
+    const lowMemory = navigator.deviceMemory && navigator.deviceMemory <= 4;
+    let lite = false;
+    if (mode === 'smooth') lite = true;
+    else if (mode === 'quality') lite = false;
+    else lite = !!(prefersReduced || (coarse && small) || lowMemory); // auto
+    root.classList.toggle('perf-lite', lite);
+    root.dataset.perfMode = mode;
+    const badge = fpsBadge;
+    if (badge) {
+      badge.title = lite ? 'Performance mode: Smooth (click to switch)' : 'Performance mode: Quality (click to switch)';
+      badge.style.cursor = 'pointer';
+      const label = badge.querySelector('.fps-label');
+      if (label) label.textContent = lite ? 'FPS·SMOOTH' : 'FPS';
+    }
+    if (announce) showToast(lite ? 'Smooth mode enabled (lighter effects for higher FPS).' : 'Quality visuals enabled.', 'success');
+  }
+  function cyclePerfMode() {
+    const cur = getPerfMode();
+    const next = cur === 'auto' ? 'smooth' : cur === 'smooth' ? 'quality' : 'auto';
+    setPerfMode(next);
+  }
+  function initPerfMode() {
+    applyPerfMode(getPerfMode(), false);
+    const badge = fpsBadge;
+    if (badge) {
+      badge.addEventListener('click', cyclePerfMode);
+      badge.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); cyclePerfMode(); } });
+      badge.setAttribute('role', 'button');
+      badge.setAttribute('tabindex', '0');
+      badge.setAttribute('aria-label', 'Toggle performance mode');
+    }
+  }
+
   // ----------------------------- FPS badge -----------------------------
   function startFps() {
-    const badge = $('fpsBadge');
-    const value = $('fpsValue');
+    const badge = fpsBadge;
+    const value = fpsValue;
     if (!badge || !value) return;
     let frames = 0;
     let last = performance.now();
+    let lowStreak = 0;
     function loop(now) {
       frames++;
       const elapsed = now - last;
@@ -1317,7 +1369,20 @@
         const dot = badge.querySelector('.fps-dot');
         if (dot) {
           dot.style.background = fps >= 50 ? '#4ADE80' : fps >= 30 ? '#FBBF24' : '#F87171';
-          dot.style.boxShadow = `0 0 8px ${fps >= 50 ? 'rgba(74,222,128,0.9)' : fps >= 30 ? 'rgba(251,191,36,0.9)' : 'rgba(248,113,113,0.9)'}`;
+          dot.style.boxShadow = fps >= 50 ? '0 0 8px rgba(74,222,128,0.9)' : fps >= 30 ? '0 0 8px rgba(251,191,36,0.9)' : '0 0 8px rgba(248,113,113,0.9)';
+        }
+        // Auto-switch to smooth mode when FPS is consistently low (helps "20fps" case).
+        const mode = getPerfMode();
+        if (mode === 'auto') {
+          if (fps < 35) { lowStreak++; } else { lowStreak = 0; }
+          const isLite = document.documentElement.classList.contains('perf-lite');
+          if (!isLite && lowStreak >= 4) { // ~2s low FPS
+            document.documentElement.classList.add('perf-lite');
+            const label = badge.querySelector('.fps-label');
+            if (label) label.textContent = 'FPS·SMOOTH';
+            showToast('Low FPS detected — switched to Smooth mode for higher FPS.', 'success');
+            lowStreak = 0;
+          }
         }
         frames = 0;
         last = now;
@@ -1438,7 +1503,7 @@
     $('filterPinned').addEventListener('click', () => {
       if (state.quick === 'pinned') { setQuick(''); return; }
       state.quick = 'pinned';
-      state.visibleCount = 16;
+      state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
       applyFilters();
       renderQuickFilters();
       renderActiveFilters();
@@ -1550,6 +1615,7 @@
     initControls();
     initModals();
     initSubmitForm();
+    initPerfMode();
     initSpotlightCards(document);
     startFps();
     loadRecent();
