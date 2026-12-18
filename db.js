@@ -1,4 +1,4 @@
-/**
+﻿/**
  * db.js - Database layer for UseKit
  * - Uses PostgreSQL (pg) when DATABASE_URL is set (Render/production)
  * - Falls back to a persistent local JSON file when DATABASE_URL is not set
@@ -169,6 +169,21 @@ async function initPg() {
 /* ----------------------------- API Functions ----------------------------- */
 
 async function getTools(filter = {}) {
+  if (USE_PG) {
+    const { rows } = await pgQuery(
+      `SELECT id, name, slug, description, category, badge, featured, is_new, status, created_at FROM tools WHERE status != 'deleted' ${filter.status ? 'AND status = $1' : ''} ${filter.category ? 'AND category = $2' : ''} ORDER BY created_at DESC LIMIT 50 OFFSET ${filter.offset || 0}`,
+      filter.status ? [filter.status] : [filter.category || '']
+    );
+    return rows;
+  }
+  const db = readJsonDb();
+  let results = db.tools.filter(t => t.status !== 'deleted');
+  if (filter.status) results = results.filter(t => t.status === filter.status);
+  if (filter.category) results = results.filter(t => t.category === filter.category);
+  return results.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+}
+
+async function listTools(filter = {}) {
   if (USE_PG) {
     const { rows } = await pgQuery(
       `SELECT id, name, slug, description, category, badge, featured, is_new, status, created_at FROM tools WHERE status != 'deleted' ${filter.status ? 'AND status = $1' : ''} ${filter.category ? 'AND category = $2' : ''} ORDER BY created_at DESC LIMIT 50 OFFSET ${filter.offset || 0}`,
@@ -409,3 +424,71 @@ async function incrementToolClicks(id) {
   writeJsonDb(db);
   return tool.clicks;
 }
+
+async function getStats() {
+  if (USE_PG) {
+    const { rows } = await pgQuery(`SELECT COUNT(*) as total, COUNT(CASE WHEN status = 'active' THEN 1 END) as active, COUNT(CASE WHEN status = 'deleted' THEN 1 END) as deleted FROM tools`);
+    return rows[0];
+  }
+  const db = readJsonDb();
+  return {
+    total: db.tools.length,
+    active: db.tools.filter(t => t.status !== 'deleted').length,
+    deleted: db.tools.filter(t => t.status === 'deleted').length
+  };
+}
+
+async function listUsers() {
+  if (USE_PG) {
+    const { rows } = await pgQuery('SELECT id, name, email, role, created_at FROM users');
+    return rows;
+  }
+  const db = readJsonDb();
+  return db.users;
+}
+
+async function listToolsAPI(filter = {}) {
+  if (USE_PG) {
+    const { rows } = await pgQuery(
+      `SELECT id, name, slug, description, category, badge, featured, is_new, status, created_at FROM tools WHERE status != 'deleted' ${filter.status ? 'AND status = $1' : ''} ${filter.category ? 'AND category = $2' : ''} ORDER BY created_at DESC LIMIT 50 OFFSET ${filter.offset || 0}`,
+      filter.status ? [filter.status] : [filter.category || '']
+    );
+    return rows;
+  }
+  const db = readJsonDb();
+  let results = db.tools.filter(t => t.status !== 'deleted');
+  if (filter.status) results = results.filter(t => t.status === filter.status);
+  if (filter.category) results = results.filter(t => t.category === filter.category);
+  return results.sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+}
+
+/* ----------------------------- Module Exports ----------------------------- */
+
+module.exports = {
+  nowISO,
+  getTools,
+  listTools,
+  getToolById,
+  createTool,
+  updateTool,
+  deleteTool,
+  deleteToolsBulk,
+  getToolPage,
+  searchTools,
+  setToolStatus,
+  incrementToolClicks,
+  getStats,
+  listUsers,
+  listTools,
+  getUserById,
+  getUserByEmail,
+  createUser,
+  getSetting,
+  setSetting,
+  listReviewsByTool,
+  createReview,
+  addReviewHelpful,
+  getUserPins,
+  togglePin,
+  listReviewsByTool
+};
