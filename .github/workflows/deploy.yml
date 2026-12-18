@@ -12,19 +12,20 @@ jobs:
       contents: read
     steps:
       # Step 1: Checkout the repository
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v6
 
-      # Step 2: FTP deploy to InfinityFree
-      - name: FTP deploy to InfinityFree
-        uses: MicheleAlmesici/ftp-sync-action@v1.0.0
+      # Step 2: FTP deploy to InfinityFree using SamKirkland's verified action
+      - name: FTP Deploy to InfinityFree
+        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
-          server: ${{ secrets.FTP_SERVER }}
-          port: 21
+          server: ftpupload.net
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
-          remote_dir: htdocs
-          local_dir: public/
-          delete: false
+          port: 21
+          protocol: ftp
+          local-dir: ./public/
+          server-dir: ${{ vars.FTP_SERVER_DIR }}
+          skip-clean: true
       - name: Verify deployment
         run: |
           echo "Deployment complete."
