@@ -18,28 +18,16 @@ jobs:
       - name: FTP deploy to InfinityFree
         uses: ftaction/ftp-action@v1.71.0
         with:
-          server: ftpupload.net
+          server: ${{ secrets.FTP_SERVER }}
+          port: 21
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
-          port: 21
-          # Upload public/ directory contents to the htdocs directory
-          # InfinityFree's document root is htdocs
-          # The ./ prefix means relative to the FTP home directory
-          # Clean: do not delete unrelated remote files
-          # mirror mode: sync only the changes
+          server-dir: htdocs
           args: >
-            --delete-moved
             --exclude **.git/**
             --exclude node_modules/**
-            public/ htdocs/
-        env:
-          # FTP_PASSWORD is already passed via the step input above
-          # No additional env vars needed
-          }
-
-      # Optional: Verify deployment by checking if index.html exists
       - name: Verify deployment
         run: |
-          echo "Deployment complete!"
+          echo "Deployment complete."
           echo "If you see this, the public/ folder was uploaded to InfinityFree htdocs/"
           echo "Visit: https://usekit.site.je"
