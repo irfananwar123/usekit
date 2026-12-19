@@ -1122,7 +1122,11 @@ app.put('/api/admin/tools/:id', requireAdmin, async (req, res) => {
     if (req.body.no_login !== undefined) patch.no_login = parseBool(req.body.no_login, true);
     if (req.body.no_watermark !== undefined) patch.no_watermark = parseBool(req.body.no_watermark, true);
     if (req.body.open_source !== undefined) patch.open_source = parseBool(req.body.open_source, false);
-    if (req.body.is_my_tool !== undefined) patch.is_my_tool = !!req.body.is_my_tool;
+    if (req.body.is_my_tool !== undefined) {
+      patch.is_my_tool = !!req.body.is_my_tool;
+      // Official tools are always live: a marked "My Tool" must never sit hidden in pending.
+      if (patch.is_my_tool) patch.status = 'approved';
+    }
     if (req.body.source_type !== undefined) {
       const effectiveMyTool = patch.is_my_tool !== undefined ? patch.is_my_tool : !!existing.is_my_tool;
       patch.source_type = adminSourceType(req.body, effectiveMyTool);
