@@ -143,7 +143,10 @@ function normalizeToolRow(t) {
     uptime_ms: Number(t.uptime_ms || 0),
     uptime_checked_at: Number(t.uptime_checked_at || 0),
     created_at: t.created_at || nowISO(),
-    updated_at: t.updated_at || t.created_at || nowISO()
+    updated_at: t.updated_at || t.created_at || nowISO(),
+    // New fields for My Tools traffic promotion
+    is_my_tool: t.is_my_tool !== undefined ? Boolean(t.is_my_tool) : false,
+    source_type: t.source_type || 'manual'
   };
 }
 
@@ -323,6 +326,8 @@ async function initPg() {
     ['uptime_status', "TEXT NOT NULL DEFAULT 'unknown'"],
     ['uptime_ms', 'INTEGER NOT NULL DEFAULT 0'],
     ['uptime_checked_at', 'BIGINT NOT NULL DEFAULT 0'],
+    ['is_my_tool', 'BOOLEAN NOT NULL DEFAULT false'],
+    ['source_type', "TEXT NOT NULL DEFAULT 'manual'"],
     ['created_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
     ['updated_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()']
   ];
@@ -612,6 +617,8 @@ const db = {
       no_login: toBool(data.no_login, true),
       no_watermark: toBool(data.no_watermark, true),
       open_source: toBool(data.open_source, false),
+      is_my_tool: data.is_my_tool !== undefined ? Boolean(data.is_my_tool) : false,
+      source_type: data.source_type || 'manual',
       uptime_status: normalizeUptime(data.uptime_status),
       uptime_ms: Number(data.uptime_ms || 0),
       uptime_checked_at: Number(data.uptime_checked_at || 0),
@@ -620,7 +627,7 @@ const db = {
     };
     if (USE_PG) {
       await pgQuery(
-        `INSERT INTO tools (id,name,slug,url,description,category,tags,logo,badge,featured,is_new,trending_score,clicks,status,submitted_by,pricing,no_login,no_watermark,open_source,uptime_status,uptime_ms,uptime_checked_at,created_at,updated_at)
+        `INSERT INTO tools (id,name,slug,url,description,category,tags,logo,badge,featured,is_new,trending_score,clicks,status,submitted_by,pricing,no_login,no_watermark,open_source,is_my_tool,source_type,uptime_status,uptime_ms,uptime_checked_at,created_at,updated_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
         [tool.id, tool.name, tool.slug, tool.url, tool.description, tool.category, JSON.stringify(tool.tags), tool.logo, tool.badge, tool.featured, tool.is_new, tool.trending_score, tool.clicks, tool.status, tool.submitted_by, tool.pricing, tool.no_login, tool.no_watermark, tool.open_source, tool.uptime_status, tool.uptime_ms, tool.uptime_checked_at, tool.created_at, tool.updated_at]
       );
