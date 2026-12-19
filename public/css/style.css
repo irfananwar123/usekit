@@ -6559,6 +6559,117 @@ svg { flex-shrink: 0; }
   min-width: 0;
 }
 
+/* ==========================================================================
+   Phone app mode: tools first, fixed dock, no zoom jumps, cheap 120fps
+   transitions (compositor-only properties, no loops, no blur).
+   ========================================================================== */
+
+.mobile-dock { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 720px) {
+  /* Full-screen app frame */
+  html, body { min-height: 100dvh; }
+  body {
+    padding-bottom: calc(66px + env(safe-area-inset-bottom));
+    overscroll-behavior-y: contain;
+  }
+
+  /* No accidental zoom: 16px fields stop iOS focus zoom, taps don't double-zoom */
+  button, a, input, select, textarea, label { touch-action: manipulation; }
+  .input, .search-input, .select-input, textarea.input, input[type="search"], input[type="color"] {
+    font-size: 16px;
+  }
+  .cmd-palette-btn, .cmd-kbd, .kbd-hint { font-size: 0.78rem; }
+
+  /* Tools first: the directory moves right below the hero on phones */
+  #home { display: flex; flex-direction: column; }
+  #publicToolkit { order: 0; }
+  #heroSection { order: 1; }
+  #directory { order: 2; }
+  #official-tools { order: 3; }
+  #top-apps { order: 4; }
+  #stacks { order: 5; }
+  .featured-section { order: 6; }
+  #my-tools { order: 7; }
+  .process-section { order: 8; }
+  #submit { order: 9; }
+  #faq { order: 10; }
+
+  /* Compact hero so the search bar is one thumb-scroll away */
+  .hero.section { padding: 22px 0 18px; }
+  .hero-title { font-size: clamp(1.85rem, 8.6vw, 2.4rem); }
+  .hero-proof { margin-top: 8px; }
+  .hero-chips, .hero-bento { display: none; }
+  .hero-lede { font-size: 0.92rem; }
+  .hero-actions { gap: 8px; }
+  .hero-actions .split-pill { flex: 1 1 auto; justify-content: center; }
+  .directory-section { padding-top: 18px; }
+
+  /* Smooth transitions on the properties the compositor can handle */
+  .tool-card, .official-tool-card, .mini-card, .top-app-card, .stack-card,
+  .goal-pill, .pill-filter, .quick-tab, .upvote-pill {
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease, transform 140ms ease;
+  }
+
+  /* Fixed bottom dock */
+  .mobile-dock {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 95;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 2px;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: #FFFFFF;
+    border-top: 1px solid var(--card-border);
+    box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.06);
+  }
+
+  .mobile-dock-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 48px;
+    padding: 4px 2px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--ink-subtle);
+    font-family: var(--font-body);
+    font-size: 0.62rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .mobile-dock-btn.active,
+  .mobile-dock-btn:active {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .back-to-top { bottom: calc(76px + env(safe-area-inset-bottom)); }
+
+  /* Dock stays out of the way of full-screen overlays */
+  body.modal-open .mobile-dock { display: none; }
+}
+
+@media (max-width: 380px) {
+  .mobile-dock-btn { font-size: 0.58rem; }
+}
+
 /* ----------------------------- Admin radar + reports ----------------------------- */
 .radar-card { display: flex; flex-direction: column; gap: 12px; }
 

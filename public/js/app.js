@@ -3883,6 +3883,23 @@
       state.bentoTab = btn.dataset.bentoTab;
       renderHeroBento();
     }));
+    const dock = $('mobileDock');
+    if (dock) {
+      qsa('[data-dock]', dock).forEach(btn => btn.addEventListener('click', () => {
+        qsa('[data-dock]', dock).forEach(b => b.classList.toggle('active', b === btn));
+        const action = btn.dataset.dock;
+        if (action === 'directory') { scrollToSection('directory'); return; }
+        if (action === 'search') {
+          scrollToSection('directory');
+          const input = $('searchInput');
+          if (input) setTimeout(() => { try { input.focus(); } catch { /* ignore */ } }, 80);
+          return;
+        }
+        if (action === 'my-tools') { scrollToSection('official-tools'); return; }
+        if (action === 'utilities') { if ($('quickUtilsBtn')) $('quickUtilsBtn').click(); return; }
+        if (action === 'top') { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+      }));
+    }
     if ($('openStackWizardBtn')) $('openStackWizardBtn').addEventListener('click', openStackWizard);
     if ($('stackWizardClose')) $('stackWizardClose').addEventListener('click', closeStackWizard);
     if ($('stackWizard')) $('stackWizard').addEventListener('click', (e) => { if (e.target === $('stackWizard')) closeStackWizard(); });
