@@ -33,7 +33,11 @@
     myTools: [],
     editingMyToolId: null,
     requestedQueries: new Set(),
-    deferredInstallPrompt: null
+    deferredInstallPrompt: null,
+    officialTools: [],
+    pinFolders: new Map(),
+    pinFolderFilter: '',
+    qrSvg: ''
   };
 
   const INITIAL_VISIBLE = 12;
@@ -68,7 +72,17 @@
     free: 'Free Forever',
     no_login: 'No Signup Needed',
     no_watermark: 'No Watermark',
-    open_source: 'Open Source'
+    open_source: 'Open Source',
+    my_tools: 'My Tools'
+  };
+
+  const GOAL_CONFIG = {
+    pdf: { search: 'pdf compress', stackTerms: ['pdf', 'compress', 'document', 'edit'] },
+    bg: { search: 'remove background', stackTerms: ['background', 'image', 'photo', 'remove'] },
+    writing: { search: 'writing ai', stackTerms: ['writing', 'ai', 'essay', 'study', 'student'] },
+    json: { search: 'json format', stackTerms: ['json', 'format', 'code', 'developer'] },
+    convert: { search: 'convert', stackTerms: ['convert', 'converter', 'file'] },
+    my_tools: { quick: 'my_tools', stackTerms: ['official', 'usekit'] }
   };
 
   // ----------------------------- Helpers -----------------------------
@@ -632,7 +646,7 @@
   }
 
   function syncBodyLock() {
-    const ids = ['appModal', 'authModal', 'compareModal', 'commandPalette', 'stackDrawer', 'previewDrawer'];
+    const ids = ['appModal', 'authModal', 'compareModal', 'commandPalette', 'stackDrawer', 'previewDrawer', 'quickUtilsDrawer', 'shortcutsModal'];
     const anyOpen = ids.some(id => $(id) && $(id).classList.contains('open'));
     document.body.classList.toggle('modal-open', anyOpen);
   }
@@ -753,18 +767,22 @@
     try {
       const data = await api('/api/pins', { method: 'GET', headers: {} });
       state.pins = new Set(data.pins || []);
+      state.pinFolders = new Map((data.pin_details || []).map(p => [p.tool_id, p.folder_name || 'General']));
     } catch {
       if (!force) loadGuestPins();
     }
   }
 
-  async function togglePin(toolId) {
+  async function togglePin(toolId, folderName) {
     if (state.user) {
       try {
-        const data = await api(`/api/pins/${encodeURIComponent(toolId)}`, { method: 'POST', body: {} });
+        const data = await api(`/api/pins/${encodeURIComponent(toolId)}`, { method: 'POST', body: folderName ? { folder_name: folderName } : {} });
         state.pins = new Set(data.pins || []);
+        if (Array.isArray(data.pin_details)) state.pinFolders = new Map(data.pin_details.map(p => [p.tool_id, p.folder_name || 'General']));
         renderTools();
         renderTopApps();
+        renderOfficialTools();
+        renderPinFolders();
         if (state.activeToolId === toolId) renderAppModal(toolId);
         renderCompareBar();
         if (state.toolkitUser) renderToolkit();
@@ -777,9 +795,219 @@
       saveGuestPins();
       renderTools();
       renderTopApps();
+      renderOfficialTools();
+      renderPinFolders();
       if (state.activeToolId === toolId) renderAppModal(toolId);
       if (state.toolkitUser) renderToolkit();
     }
+  }
+
+  // ----------------------------- Pin folders & bookmarks export -----------------------------
+  const PIN_FOLDER_PRESETS = ['General', 'Study', 'Work', 'Dev'];
+
+  function renderPinFolders() {
+    const row = $('pinFolderRow');
+    const chips = $('pinFolderChips');
+    if (!row || !chips) return;
+    if (state.quick !== 'pinned') { row.hidden = true; return; }
+    row.hidden = false;
+    const folders = [...new Set(['', 'General', ...state.pinFolders.values(), ...PIN_FOLDER_PRESETS])].filter((f, i, arr) => arr.indexOf(f) === i);
+    chips.innerHTML = folders.map(f => `
+      <button class="pin-folder-chip ${state.pinFolderFilter === f ? 'active' : ''}" data-folder="${escapeHtml(f)}" type="button">
+        ${f ? escapeHtml(f) : 'All'}
+        ${f ? `<span class="pin-folder-count">${[...state.pinFolders.values()].filter(v => v === f).length}</span>` : ''}
+      </button>
+    `).join('');
+    qsa('[data-folder]', chips).forEach(btn => btn.addEventListener('click', () => {
+      state.pinFolderFilter = btn.dataset.folder;
+      applyFilters();
+      renderPinFolders();
+      renderTools();
+    }));
+  }
+
+  function exportPinsAsBookmarks() {
+    const pinned = state.tools.filter(t => state.pins.has(t.id));
+    if (!pinned.length) { showToast('Pin a few tools first, then export them.', 'error'); return; }
+    const byFolder = new Map();
+    for (const t of pinned) {
+      const folder = state.pinFolders.get(t.id) || 'General';
+      if (!byFolder.has(folder)) byFolder.set(folder, []);
+      byFolder.get(folder).push(t);
+    }
+    const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const stamp = Math.floor(Date.now() / 1000);
+    let html = '<!DOCTYPE NETSCAPE-Bookmark-file-1>\n'
+      + '<!-- This is an automatically generated file. It will be read and overwritten. DO NOT EDIT! -->\n'
+      + '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n'
+      + '<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n'
+      + '    <DT><H3>UseKit Pins</H3>\n    <DL><p>\n';
+    for (const [folder, tools] of byFolder) {
+      html += `        <DT><H3>${esc(folder)}</H3>\n        <DL><p>\n`;
+      for (const t of tools) {
+        html += `            <DT><A HREF="${esc(t.url)}" ADD_DATE="${stamp}">${esc(t.name)}</A>\n`;
+      }
+      html += '        </DL><p>\n';
+    }
+    html += '    </DL><p>\n</DL><p>\n';
+    const blob = new Blob([html], { type: 'text/html' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'usekit-pins.html';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    showToast('Pins exported as browser bookmarks.', 'success');
+  }
+
+  function pinFolderOptions(toolId) {
+    const current = state.pinFolders.get(toolId) || 'General';
+    const folders = [...new Set([...PIN_FOLDER_PRESETS, ...state.pinFolders.values()])].filter(Boolean);
+    return folders.map(f => `<option value="${escapeHtml(f)}" ${f === current ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('');
+  }
+
+  async function reportTool(toolId) {
+    try {
+      const data = await api(`/api/tools/${encodeURIComponent(toolId)}/report`, { method: 'POST', body: { reason: 'Broken or dead link' } });
+      showToast(data.message || 'Report sent. Thank you!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not send your report.', 'error');
+    }
+  }
+
+  // ----------------------------- Official My Tools & cross-promotion -----------------------------
+  async function loadOfficialTools() {
+    try {
+      const data = await api('/api/my-tools', { method: 'GET', headers: {}, credentials: 'omit' });
+      state.officialTools = (data.tools || []).map(normalizeTool);
+    } catch {
+      state.officialTools = [];
+    }
+    renderOfficialTools();
+  }
+
+  function officialToolCardHtml(tool) {
+    return `
+      <article class="official-tool-card" data-official-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)}">
+        <div class="official-card-top">
+          ${iconMarkup(tool, 'app-icon official-icon')}
+          <span class="official-badge">Official</span>
+        </div>
+        <div class="official-name">${escapeHtml(tool.name)}</div>
+        <div class="official-cat">${escapeHtml(tool.category || 'Other')}</div>
+        <p class="official-desc">${escapeHtml((tool.description || '').slice(0, 110))}</p>
+        <div class="official-actions">
+          <button class="btn-xs btn-xs-ghost" data-official-open="${escapeHtml(tool.id)}" type="button">Details</button>
+          <a class="btn-xs btn-xs-primary" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-official-launch="${escapeHtml(tool.id)}">Open ↗</a>
+        </div>
+      </article>
+    `;
+  }
+
+  function renderOfficialTools() {
+    const rail = $('officialToolsRail');
+    const empty = $('officialToolsEmpty');
+    if (!rail) return;
+    if (!state.officialTools.length) {
+      rail.innerHTML = '';
+      if (empty) empty.hidden = false;
+      return;
+    }
+    if (empty) empty.hidden = true;
+    rail.innerHTML = state.officialTools.map(officialToolCardHtml).join('');
+    attachLogoFallbacks(rail);
+    qsa('[data-official-id]', rail).forEach(card => {
+      const id = card.dataset.officialId;
+      const open = () => openAppModal(id);
+      card.addEventListener('click', (e) => {
+        if (e.target.closest('a')) return;
+        if (e.target.closest('[data-official-open]')) { e.preventDefault(); e.stopPropagation(); open(); return; }
+        open();
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.target !== card) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+      });
+    });
+    qsa('[data-official-launch]', rail).forEach(a => a.addEventListener('click', () => {
+      trackLaunch(a.dataset.officialLaunch);
+      addRecent(a.dataset.officialLaunch);
+    }));
+  }
+
+  function recommendedOfficialTool(tool) {
+    if (!state.officialTools.length) return null;
+    const same = state.officialTools.find(t => t.category === tool.category);
+    return same || state.officialTools[0];
+  }
+
+  function officialPromoHtml(tool) {
+    const rec = recommendedOfficialTool(tool);
+    if (!rec || rec.id === tool.id) return '';
+    return `
+      <div class="official-promo">
+        <div class="official-promo-mark" aria-hidden="true">✦</div>
+        <div class="official-promo-copy">
+          <span class="official-promo-kicker">Recommended Official Tool</span>
+          <strong class="official-promo-name">${escapeHtml(rec.name)}</strong>
+          <span class="official-promo-desc">${escapeHtml((rec.description || '').slice(0, 130))}</span>
+        </div>
+        <div class="official-promo-actions">
+          <button class="btn-xs btn-xs-ghost" data-promo-open="${escapeHtml(rec.id)}" type="button">View</button>
+          <a class="btn-xs btn-xs-primary" href="${escapeHtml(rec.url)}" target="_blank" rel="noopener noreferrer" data-promo-launch="${escapeHtml(rec.id)}" title="Try Our Official Tool">Try Our Official Tool ↗</a>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindPromoActions(root) {
+    qsa('[data-promo-open]', root).forEach(btn => btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openAppModal(btn.dataset.promoOpen);
+    }));
+    qsa('[data-promo-launch]', root).forEach(a => a.addEventListener('click', () => {
+      trackLaunch(a.dataset.promoLaunch);
+      addRecent(a.dataset.promoLaunch);
+    }));
+  }
+
+  // ----------------------------- Guided goal helper -----------------------------
+  function applyGoal(goal) {
+    const cfg = GOAL_CONFIG[goal];
+    if (!cfg) return;
+    qsa('[data-goal]').forEach(btn => btn.classList.toggle('active', btn.dataset.goal === goal));
+    if (cfg.quick) {
+      state.quick = cfg.quick;
+      state.search = '';
+    } else {
+      state.quick = '';
+      state.search = cfg.search;
+    }
+    state.category = 'All';
+    state.tag = '';
+    if ($('searchInput')) $('searchInput').value = state.search;
+    resetVisible();
+    applyFilters();
+    renderQuickFilters();
+    renderActiveFilters();
+    renderTools();
+    syncUrlState();
+    highlightStacks(goal);
+    scrollToSection('directory');
+    showToast(`Showing the best tools for “${(document.querySelector(`[data-goal="${goal}"]`) || {}).textContent || goal}”.`);
+  }
+
+  function highlightStacks(goal) {
+    const cfg = GOAL_CONFIG[goal];
+    const terms = (cfg && cfg.stackTerms) || [];
+    qsa('[data-stack-id]').forEach(card => {
+      const stack = state.stacks.find(s => s.id === card.dataset.stackId);
+      const hay = stack ? `${stack.title || ''} ${stack.description || ''} ${(stack.tools || []).map(t => `${t.name || ''} ${t.category || ''} ${(t.tags || []).join(' ')}`).join(' ')}`.toLowerCase() : '';
+      const match = terms.some(term => hay.includes(term));
+      card.classList.toggle('goal-highlight', !!match);
+    });
   }
 
   // ----------------------------- Data loading -----------------------------
@@ -819,6 +1047,9 @@
       uptime_checked_at: Number(t.uptime_checked_at || 0),
       submitted_by: t.submitted_by || null,
       status: t.status || 'approved',
+      is_my_tool: !!t.is_my_tool,
+      source_type: t.source_type || 'manual',
+      reports_count: Number(t.reports_count || 0),
       created_at: t.created_at || null,
       _realReviews: null
     };
@@ -866,6 +1097,11 @@
       list = list.filter(t => t.is_new || t.badge === 'NEW');
     } else if (state.quick === 'pinned') {
       list = list.filter(t => state.pins.has(t.id));
+      if (state.pinFolderFilter) {
+        list = list.filter(t => (state.pinFolders.get(t.id) || 'General') === state.pinFolderFilter);
+      }
+    } else if (state.quick === 'my_tools') {
+      list = list.filter(t => t.is_my_tool);
     } else if (state.quick === 'free') {
       list = list.filter(t => t.pricing === 'free');
     } else if (state.quick === 'no_login') {
@@ -933,12 +1169,14 @@
     state.quick = state.quick === quick ? '' : quick;
     if (state.quick === 'top') state.sort = 'top';
     if (state.quick === 'new') state.sort = 'new';
+    if (state.quick !== 'pinned') state.pinFolderFilter = '';
     const sortSel = $('sortSelect');
     if (sortSel) sortSel.value = state.sort;
     resetVisible();
     applyFilters();
     renderQuickFilters();
     renderActiveFilters();
+    renderPinFolders();
     renderTools();
     syncUrlState();
   }
@@ -968,6 +1206,7 @@
     state.tag = '';
     state.search = '';
     state.quick = '';
+    state.pinFolderFilter = '';
     state.sort = 'featured';
     resetVisible();
     $('searchInput').value = '';
@@ -977,6 +1216,7 @@
     renderTagBar();
     renderQuickFilters();
     renderActiveFilters();
+    renderPinFolders();
     renderTools();
     syncUrlState();
   }
@@ -1017,9 +1257,11 @@
     renderStacks();
     renderFeatured();
     renderTopApps();
+    renderOfficialTools();
     renderTools();
     renderRecent();
     renderCompareBar();
+    renderPinFolders();
     const search = $('searchInput');
     const sort = $('sortSelect');
     if (search) search.value = state.search;
@@ -1108,9 +1350,11 @@
     const top = $('filterTop');
     const fresh = $('filterNew');
     const pinned = $('filterPinned');
+    const myTools = $('filterMyTools');
     if (top) top.classList.toggle('active', state.quick === 'top' || state.sort === 'top');
     if (fresh) fresh.classList.toggle('active', state.quick === 'new' || state.sort === 'new');
     if (pinned) pinned.classList.toggle('active', state.quick === 'pinned');
+    if (myTools) myTools.classList.toggle('active', state.quick === 'my_tools');
     const trustMap = { free: 'filterFree', no_login: 'filterNoLogin', no_watermark: 'filterNoWatermark', open_source: 'filterOpenSource' };
     for (const [quick, id] of Object.entries(trustMap)) {
       const btn = $(id);
@@ -1297,6 +1541,7 @@
   }
 
   function toolBadgeHtml(tool) {
+    if (tool.is_my_tool) return '<span class="mini-badge official">OFFICIAL</span>';
     if (tool.featured) return '<span class="mini-badge featured">FEATURED</span>';
     if (tool.is_new) return '<span class="mini-badge new">NEW</span>';
     if (tool.badge && tool.badge !== 'PENDING') {
@@ -1452,8 +1697,10 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
             <span>${pinned ? 'Pinned' : 'Pin'}</span>
           </button>
+          ${pinned ? `<select class="input input-tiny pin-folder-select" id="modalPinFolder" aria-label="Pin folder">${pinFolderOptions(tool.id)}</select>` : ''}
           <button class="btn btn-ghost" id="modalCopyBtn" type="button">Copy Link</button>
           <button class="btn btn-ghost" id="modalShareBtn" type="button">Share</button>
+          <button class="btn btn-ghost report-link-btn" id="modalReportBtn" type="button" title="Flag a dead or broken link">Report broken link</button>
         </div>
       </div>
 
@@ -1506,9 +1753,26 @@
           ${renderReviewForm(tool)}
         </div>
       </div>
+      ${officialPromoHtml(tool)}
     `;
 
     attachLogoFallbacks($('appModalBody'));
+    bindPromoActions($('appModalBody'));
+
+    const reportBtn = $('modalReportBtn');
+    if (reportBtn) reportBtn.addEventListener('click', () => reportTool(tool.id));
+
+    const folderSel = $('modalPinFolder');
+    if (folderSel) folderSel.addEventListener('change', async () => {
+      try {
+        const data = await api(`/api/pins/${encodeURIComponent(tool.id)}/folder`, { method: 'PUT', body: { folder_name: folderSel.value } });
+        if (Array.isArray(data.pin_details)) state.pinFolders = new Map(data.pin_details.map(p => [p.tool_id, p.folder_name || 'General']));
+        renderPinFolders();
+        showToast(`Moved to ${folderSel.value}.`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not move pin.', 'error');
+      }
+    });
 
     const previewBtn = $('modalPreviewBtn');
     if (previewBtn) previewBtn.addEventListener('click', () => openPreview(tool.id));
@@ -2030,6 +2294,13 @@
       external.href = tool.url;
       external.onclick = () => { trackLaunch(tool.id); addRecent(tool.id); };
     }
+    const promo = $('previewPromo');
+    if (promo) {
+      const promoHtml = officialPromoHtml(tool);
+      promo.innerHTML = promoHtml;
+      promo.hidden = !promoHtml;
+      bindPromoActions(promo);
+    }
     frame.src = tool.url;
     overlay.classList.add('open');
     overlay.setAttribute('aria-hidden', 'false');
@@ -2169,7 +2440,8 @@
     state.paletteIndex = 0;
     input.value = prefill;
     renderPalette();
-    setTimeout(() => { input.focus(); input.select(); }, 0);
+    try { input.focus(); input.select(); } catch { /* ignore */ }
+    setTimeout(() => { if (document.activeElement !== input) { try { input.focus(); input.select(); } catch { /* ignore */ } } }, 0);
   }
 
   function closePalette() {
@@ -2538,8 +2810,15 @@
         openPalette();
         return;
       }
+      if (e.key === '?' && !isFormField(document.activeElement)) {
+        e.preventDefault();
+        openShortcuts();
+        return;
+      }
       if (e.key === 'Escape') {
         if (paletteOpen) { closePalette(); return; }
+        if ($('shortcutsModal') && $('shortcutsModal').classList.contains('open')) { closeShortcuts(); return; }
+        if ($('quickUtilsDrawer') && $('quickUtilsDrawer').classList.contains('open')) { $('quickUtilsDrawer').classList.remove('open'); $('quickUtilsDrawer').setAttribute('aria-hidden', 'true'); syncBodyLock(); return; }
         if ($('previewDrawer') && $('previewDrawer').classList.contains('open')) { closePreview(); return; }
         if ($('stackDrawer') && $('stackDrawer').classList.contains('open')) { closeStackDrawer(); return; }
         if ($('compareModal') && $('compareModal').classList.contains('open')) { closeCompareModal(); return; }
@@ -2553,18 +2832,15 @@
     if ($('gridViewBtn')) $('gridViewBtn').addEventListener('click', () => setView('grid'));
     if ($('listViewBtn')) $('listViewBtn').addEventListener('click', () => setView('list'));
 
+    qsa('[data-goal]').forEach(btn => btn.addEventListener('click', () => applyGoal(btn.dataset.goal)));
+    if ($('filterMyTools')) $('filterMyTools').addEventListener('click', () => setQuick('my_tools'));
+    if ($('exportPinsBtn')) $('exportPinsBtn').addEventListener('click', exportPinsAsBookmarks);
+    if ($('officialPrev')) $('officialPrev').addEventListener('click', () => { if ($('officialToolsRail')) $('officialToolsRail').scrollBy({ left: -340, behavior: 'smooth' }); });
+    if ($('officialNext')) $('officialNext').addEventListener('click', () => { if ($('officialToolsRail')) $('officialToolsRail').scrollBy({ left: 340, behavior: 'smooth' }); });
+
     if ($('filterTop')) $('filterTop').addEventListener('click', () => setQuick('top'));
     if ($('filterNew')) $('filterNew').addEventListener('click', () => setQuick('new'));
-    if ($('filterPinned')) $('filterPinned').addEventListener('click', () => {
-      if (state.quick === 'pinned') { setQuick(''); return; }
-      state.quick = 'pinned';
-      resetVisible();
-      applyFilters();
-      renderQuickFilters();
-      renderActiveFilters();
-      renderTools();
-      syncUrlState();
-    });
+    if ($('filterPinned')) $('filterPinned').addEventListener('click', () => setQuick('pinned'));
     [['filterFree', 'free'], ['filterNoLogin', 'no_login'], ['filterNoWatermark', 'no_watermark'], ['filterOpenSource', 'open_source']].forEach(([id, quick]) => {
       if ($(id)) $(id).addEventListener('click', () => setQuick(quick));
     });
@@ -2648,20 +2924,419 @@
     if (el) el.textContent = String(new Date().getFullYear());
   }
 
+  // ----------------------------- Quick Utilities (100% client-side, zero-lag) -----------------------------
+  const QR = (() => {
+    const DATA_CODEWORDS = [0, 19, 34, 55, 80, 108, 136, 156, 194, 232, 274];
+    const BLOCKS_L = {
+      1: [[1, 26, 19]], 2: [[1, 44, 34]], 3: [[1, 70, 55]], 4: [[1, 100, 80]], 5: [[1, 134, 108]],
+      6: [[2, 86, 68]], 7: [[2, 98, 78]], 8: [[2, 121, 97]], 9: [[2, 146, 116]], 10: [[2, 86, 68], [2, 87, 69]]
+    };
+    const ALIGNMENT = { 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34], 7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50] };
+
+    const EXP = new Array(512).fill(0);
+    const LOG = new Array(256).fill(0);
+    (() => {
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        EXP[i] = x;
+        LOG[x] = i;
+        x = ((x << 1) ^ (x & 0x80 ? 0x11D : 0)) & 0xFF;
+      }
+      for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+    })();
+    const mul = (a, b) => (a && b ? EXP[LOG[a] + LOG[b]] : 0);
+
+    function rsGenerator(degree) {
+      let g = [1];
+      for (let i = 0; i < degree; i++) {
+        const ng = new Array(g.length + 1).fill(0);
+        for (let j = 0; j < g.length; j++) {
+          ng[j] ^= g[j];
+          ng[j + 1] ^= mul(g[j], EXP[i]);
+        }
+        g = ng;
+      }
+      return g;
+    }
+    function rsEncode(data, eccLen) {
+      const gen = rsGenerator(eccLen);
+      const res = new Array(eccLen).fill(0);
+      for (const byte of data) {
+        const factor = byte ^ res[0];
+        res.shift();
+        res.push(0);
+        for (let i = 0; i < eccLen; i++) res[i] ^= mul(gen[i + 1], factor);
+      }
+      return res;
+    }
+    const bitLength = (n) => { let l = 0; while (n) { l++; n >>>= 1; } return l; };
+
+    function setup(version) {
+      const size = 17 + version * 4;
+      const modules = Array.from({ length: size }, () => new Array(size).fill(false));
+      const isFn = Array.from({ length: size }, () => new Array(size).fill(false));
+      const setFn = (r, c, val) => { if (r >= 0 && r < size && c >= 0 && c < size) { modules[r][c] = val; isFn[r][c] = true; } };
+      const finder = (r0, c0) => {
+        for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) {
+          const inside = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+          const ring = inside && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+          setFn(r0 + dr, c0 + dc, ring);
+        }
+      };
+      finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+      for (let i = 8; i < size - 8; i++) { setFn(6, i, i % 2 === 0); setFn(i, 6, i % 2 === 0); }
+      for (const r of (ALIGNMENT[version] || [])) for (const c of (ALIGNMENT[version] || [])) {
+        if (isFn[r][c]) continue;
+        for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) setFn(r + dr, c + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+      }
+      setFn(size - 8, 8, true);
+      for (let i = 0; i < 9; i++) {
+        if (!isFn[8][i]) setFn(8, i, false);
+        if (!isFn[i][8]) setFn(i, 8, false);
+      }
+      for (let i = 0; i < 8; i++) { setFn(8, size - 1 - i, false); setFn(size - 1 - i, 8, false); }
+      if (version >= 7) {
+        for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) {
+          setFn(size - 11 + j, i, false);
+          setFn(i, size - 11 + j, false);
+        }
+      }
+      return { modules, isFn, size };
+    }
+
+    function placeData(modules, isFn, size, bits) {
+      let idx = 0;
+      let upward = true;
+      for (let right = size - 1; right >= 1; right -= 2) {
+        if (right === 6) right = 5;
+        for (let vert = 0; vert < size; vert++) {
+          for (let j = 0; j < 2; j++) {
+            const col = right - j;
+            const row = upward ? size - 1 - vert : vert;
+            if (isFn[row][col]) continue;
+            modules[row][col] = idx < bits.length ? bits[idx] === 1 : false;
+            idx++;
+          }
+        }
+        upward = !upward;
+      }
+    }
+
+    function encode(text) {
+      const bytes = Array.from(new TextEncoder().encode(text));
+      let version = 0;
+      for (let v = 1; v <= 10; v++) {
+        const countBits = v <= 9 ? 8 : 16;
+        if (4 + countBits + bytes.length * 8 <= DATA_CODEWORDS[v] * 8) { version = v; break; }
+      }
+      if (!version) throw new Error('Text is too long for this QR generator (keep it under ~270 characters).');
+      const countBits = version <= 9 ? 8 : 16;
+      const bits = [];
+      const push = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };
+      push(4, 4);
+      push(bytes.length, countBits);
+      bytes.forEach(b => push(b, 8));
+      push(0, Math.min(4, DATA_CODEWORDS[version] * 8 - bits.length));
+      while (bits.length % 8 !== 0) bits.push(0);
+      const dataCodewords = [];
+      for (let i = 0; i < bits.length; i += 8) {
+        let val = 0;
+        for (let j = 0; j < 8; j++) val = (val << 1) | bits[i + j];
+        dataCodewords.push(val);
+      }
+      let pad = 0;
+      while (dataCodewords.length < DATA_CODEWORDS[version]) { dataCodewords.push(pad % 2 === 0 ? 0xEC : 0x11); pad++; }
+
+      const blocks = [];
+      let offset = 0;
+      for (const [count, total, dataLen] of BLOCKS_L[version]) {
+        for (let i = 0; i < count; i++) {
+          const data = dataCodewords.slice(offset, offset + dataLen);
+          offset += dataLen;
+          blocks.push({ data, ecc: rsEncode(data, total - dataLen) });
+        }
+      }
+      const final = [];
+      const maxData = Math.max(...blocks.map(b => b.data.length));
+      for (let i = 0; i < maxData; i++) for (const b of blocks) if (i < b.data.length) final.push(b.data[i]);
+      const maxEcc = Math.max(...blocks.map(b => b.ecc.length));
+      for (let i = 0; i < maxEcc; i++) for (const b of blocks) if (i < b.ecc.length) final.push(b.ecc[i]);
+      const dataBits = [];
+      for (const cw of final) for (let i = 7; i >= 0; i--) dataBits.push((cw >> i) & 1);
+      const remainderBits = version >= 2 && version <= 6 ? 7 : 0;
+      for (let i = 0; i < remainderBits; i++) dataBits.push(0);
+
+      const { modules, isFn, size } = setup(version);
+      placeData(modules, isFn, size, dataBits);
+      for (let r = 0; r < size; r++) for (let c = 0; c < size; c++) {
+        if (!isFn[r][c] && (r + c) % 2 === 0) modules[r][c] = !modules[r][c];
+      }
+      const format = 0x77C4; // ECC level L + mask 0
+      for (let i = 0; i < 15; i++) {
+        const mod = ((format >> i) & 1) === 1;
+        if (i < 6) modules[i][8] = mod;
+        else if (i < 8) modules[i + 1][8] = mod;
+        else modules[size - 15 + i][8] = mod;
+        if (i < 8) modules[8][size - i - 1] = mod;
+        else if (i < 9) modules[8][15 - i] = mod;
+        else modules[8][15 - i - 1] = mod;
+      }
+      modules[size - 8][8] = true;
+      if (version >= 7) {
+        let bch = version << 12;
+        let len = bitLength(bch);
+        while (len >= 13) { bch ^= 0x1F25 << (len - 13); len = bitLength(bch); }
+        const vbits = (version << 12) | bch;
+        for (let i = 0; i < 18; i++) {
+          const mod = ((vbits >> i) & 1) === 1;
+          modules[Math.floor(i / 3)][i % 3 + size - 11] = mod;
+          modules[i % 3 + size - 11][Math.floor(i / 3)] = mod;
+        }
+      }
+      return modules;
+    }
+
+    function toSvg(text, sizePx = 220) {
+      const modules = encode(text);
+      const n = modules.length;
+      const margin = 4;
+      const total = n + margin * 2;
+      let d = '';
+      for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+        if (modules[r][c]) d += `M${c + margin} ${r + margin}h1v1h-1z`;
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" width="${sizePx}" height="${sizePx}" role="img" aria-label="QR code"><rect width="${total}" height="${total}" fill="#FFFFFF"/><path d="${d}" fill="#0B0F19"/></svg>`;
+    }
+
+    return { encode, toSvg };
+  })();
+
+  function setQuickStatus(id, msg, type = '') {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = msg || '';
+    el.className = `quick-status ${msg ? 'show' : ''} ${type}`.trim();
+  }
+
+  function randomInt(max) {
+    if (window.crypto && window.crypto.getRandomValues) {
+      const buf = new Uint32Array(1);
+      window.crypto.getRandomValues(buf);
+      return buf[0] % max;
+    }
+    return Math.floor(Math.random() * max);
+  }
+
+  function bindQuickUtilities() {
+    const drawer = $('quickUtilsDrawer');
+    const open = () => {
+      if (!drawer) return;
+      drawer.classList.add('open');
+      drawer.setAttribute('aria-hidden', 'false');
+      syncBodyLock();
+      const first = $('quJsonInput');
+      if (first) setTimeout(() => first.focus(), 0);
+    };
+    const close = () => {
+      if (!drawer) return;
+      drawer.classList.remove('open');
+      drawer.setAttribute('aria-hidden', 'true');
+      syncBodyLock();
+    };
+    if ($('quickUtilsBtn')) $('quickUtilsBtn').addEventListener('click', open);
+    if ($('quickUtilsClose')) $('quickUtilsClose').addEventListener('click', close);
+    if (drawer) drawer.addEventListener('click', (e) => { if (e.target === drawer) close(); });
+
+    qsa('[data-quick-tab]').forEach(tab => tab.addEventListener('click', () => {
+      qsa('[data-quick-tab]').forEach(t => {
+        const active = t === tab;
+        t.classList.toggle('active', active);
+        t.setAttribute('aria-selected', String(active));
+      });
+      qsa('[data-quick-pane]').forEach(p => p.classList.toggle('active', p.dataset.quickPane === tab.dataset.quickTab));
+    }));
+
+    // 1) JSON formatter & validator
+    const jsonValue = () => {
+      const raw = $('quJsonInput') ? $('quJsonInput').value : '';
+      if (!raw.trim()) { setQuickStatus('quJsonStatus', 'Paste some JSON first.', 'error'); return undefined; }
+      try { return JSON.parse(raw); } catch (err) { setQuickStatus('quJsonStatus', 'Invalid JSON: ' + err.message, 'error'); return undefined; }
+    };
+    const writeJson = (text) => {
+      const out = $('quJsonOutput');
+      if (out) { out.textContent = text; out.hidden = false; }
+    };
+    if ($('quJsonFormat')) $('quJsonFormat').addEventListener('click', () => {
+      const v = jsonValue();
+      if (v === undefined) return;
+      writeJson(JSON.stringify(v, null, 2));
+      setQuickStatus('quJsonStatus', 'Valid JSON ✓ formatted.', 'success');
+    });
+    if ($('quJsonMinify')) $('quJsonMinify').addEventListener('click', () => {
+      const v = jsonValue();
+      if (v === undefined) return;
+      writeJson(JSON.stringify(v));
+      setQuickStatus('quJsonStatus', 'Valid JSON ✓ minified.', 'success');
+    });
+    if ($('quJsonValidate')) $('quJsonValidate').addEventListener('click', () => {
+      const v = jsonValue();
+      if (v === undefined) return;
+      const summary = Array.isArray(v) ? `array with ${v.length} items` : typeof v === 'object' && v ? `object with ${Object.keys(v).length} keys` : typeof v;
+      setQuickStatus('quJsonStatus', `Valid JSON ✓ (${summary}).`, 'success');
+    });
+    if ($('quJsonClear')) $('quJsonClear').addEventListener('click', () => {
+      if ($('quJsonInput')) $('quJsonInput').value = '';
+      const out = $('quJsonOutput');
+      if (out) { out.textContent = ''; out.hidden = true; }
+      setQuickStatus('quJsonStatus', '', '');
+    });
+
+    // 2) QR code generator (pure SVG, no external API)
+    if ($('quQrGenerate')) $('quQrGenerate').addEventListener('click', () => {
+      const raw = $('quQrInput') ? $('quQrInput').value.trim() : '';
+      const text = raw || 'https://usekit.site.je';
+      try {
+        state.qrSvg = QR.toSvg(text, 220);
+        const preview = $('quQrPreview');
+        if (preview) preview.innerHTML = state.qrSvg;
+        const dl = $('quQrDownload');
+        if (dl) dl.disabled = false;
+        setQuickStatus('quQrStatus', `QR ready for ${text.length} character${text.length === 1 ? '' : 's'}.`, 'success');
+      } catch (err) {
+        setQuickStatus('quQrStatus', err.message, 'error');
+      }
+    });
+    if ($('quQrDownload')) $('quQrDownload').addEventListener('click', () => {
+      if (!state.qrSvg) return;
+      const blob = new Blob([state.qrSvg], { type: 'image/svg+xml' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'usekit-qr.svg';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    });
+
+    // 3) Word, character & reading-time counter
+    const countInput = $('quCountInput');
+    if (countInput) countInput.addEventListener('input', () => {
+      const text = countInput.value;
+      const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+      const sentences = (text.match(/[.!?]+(\s|$)/g) || []).length;
+      const minutes = words / 200;
+      setText('quCountWords', String(words));
+      setText('quCountChars', String(text.length));
+      setText('quCountCharsNoSpace', String(text.replace(/\s/g, '').length));
+      setText('quCountSentences', String(sentences));
+      setText('quCountRead', minutes < 1 ? `${Math.round(minutes * 60)}s` : `${Math.round(minutes)}m`);
+    });
+
+    // 4) Case converter & URL encoder/decoder
+    qsa('[data-case]').forEach(btn => btn.addEventListener('click', () => {
+      const raw = $('quCaseInput') ? $('quCaseInput').value : '';
+      const mode = btn.dataset.case;
+      let out = raw;
+      if (mode === 'upper') out = raw.toUpperCase();
+      else if (mode === 'lower') out = raw.toLowerCase();
+      else if (mode === 'title') out = raw.replace(/\w\S*/g, w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+      else if (mode === 'sentence') out = raw.toLowerCase().replace(/(^\s*\w|[.!?]\s*\w)/g, ch => ch.toUpperCase());
+      else if (mode === 'urlencode') out = encodeURIComponent(raw);
+      else if (mode === 'urldecode') { try { out = decodeURIComponent(raw); } catch { out = raw; setQuickStatus('quCaseStatus', 'That is not valid percent-encoding; showing the original text.', 'error'); } }
+      const pre = $('quCaseOutput');
+      if (pre) { pre.textContent = out; pre.hidden = false; }
+      if (mode !== 'urldecode') setQuickStatus('quCaseStatus', 'Converted.', 'success');
+    }));
+
+    // 5) Strong password generator
+    const generatePassword = () => {
+      const len = clamp(Number($('quPassLength') ? $('quPassLength').value : 20) || 20, 8, 64);
+      const sets = [];
+      if ($('quPassUpper') && $('quPassUpper').checked) sets.push('ABCDEFGHJKLMNPQRSTUVWXYZ');
+      if ($('quPassLower') && $('quPassLower').checked) sets.push('abcdefghijkmnopqrstuvwxyz');
+      if ($('quPassNumbers') && $('quPassNumbers').checked) sets.push('23456789');
+      if ($('quPassSymbols') && $('quPassSymbols').checked) sets.push('!@#$%^&*()-_=+[]{};:,.?');
+      if (!sets.length) { setQuickStatus('quPassStatus', 'Pick at least one character set.', 'error'); return; }
+      const all = sets.join('');
+      const chars = sets.map(set => set[randomInt(set.length)]);
+      while (chars.length < len) chars.push(all[randomInt(all.length)]);
+      for (let i = chars.length - 1; i > 0; i--) {
+        const j = randomInt(i + 1);
+        [chars[i], chars[j]] = [chars[j], chars[i]];
+      }
+      const out = $('quPassOutput');
+      if (out) out.value = chars.join('');
+      setQuickStatus('quPassStatus', 'Generated with cryptographic randomness.', 'success');
+    };
+    if ($('quPassGenerate')) $('quPassGenerate').addEventListener('click', generatePassword);
+    if ($('quPassCopy')) $('quPassCopy').addEventListener('click', async () => {
+      const val = $('quPassOutput') ? $('quPassOutput').value : '';
+      if (!val) { setQuickStatus('quPassStatus', 'Generate a password first.', 'error'); return; }
+      try { await navigator.clipboard.writeText(val); setQuickStatus('quPassStatus', 'Copied to clipboard.', 'success'); }
+      catch { setQuickStatus('quPassStatus', 'Could not copy automatically - select and copy it.', 'error'); }
+    });
+
+    // Keyboard shortcuts overlay
+    const shortcuts = $('shortcutsModal');
+    if (shortcuts) {
+      const closeShortcuts = () => {
+        shortcuts.classList.remove('open');
+        shortcuts.setAttribute('aria-hidden', 'true');
+        syncBodyLock();
+      };
+      if ($('shortcutsClose')) $('shortcutsClose').addEventListener('click', closeShortcuts);
+      shortcuts.addEventListener('click', (e) => { if (e.target === shortcuts) closeShortcuts(); });
+    }
+  }
+
+  function openShortcuts() {
+    const m = $('shortcutsModal');
+    if (!m) return;
+    m.classList.add('open');
+    m.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('modal-open');
+  }
+
+  function closeShortcuts() {
+    const m = $('shortcutsModal');
+    if (!m) return;
+    m.classList.remove('open');
+    m.setAttribute('aria-hidden', 'true');
+    syncBodyLock();
+  }
+
   // ----------------------------- Init -----------------------------
   async function init() {
+    // Drop server-rendered seed cards immediately: the client render replaces
+    // them with fully interactive cards. The SSR markup stays in the HTML that
+    // crawlers receive, so Google still sees every tool, count, and schema.
+    const ssrGrid = $('toolsGrid');
+    if (ssrGrid && ssrGrid.querySelector('.ssr-tool-card')) ssrGrid.innerHTML = '';
+
     setFooterYear();
     initHeader();
     initControls();
     initModals();
     initSubmitForm();
     bindMyTools();
+    bindQuickUtilities();
     initPWA();
     loadRecent();
 
     const toolkitMatch = location.pathname.match(/^\/u\/([^/]+)\/?$/i);
     const toolkitUsername = toolkitMatch ? decodeURIComponent(toolkitMatch[1]) : '';
     if (toolkitUsername) document.body.classList.add('toolkit-view');
+
+    // Clean path routes rendered by the server (SSR) and hydrated here.
+    const cleanPath = location.pathname.replace(/\/+$/, '') || '/';
+    if (cleanPath === '/my-tools') {
+      document.body.classList.add('my-tools-page');
+      state.quick = 'my_tools';
+    }
+    const tagPathMatch = cleanPath.match(/^\/tag\/([^/]+)$/i);
+    if (tagPathMatch) state.tag = decodeURIComponent(tagPathMatch[1]);
+    const catPathMatch = cleanPath.match(/^\/category\/([^/]+)$/i);
+    if (catPathMatch) state.category = decodeURIComponent(catPathMatch[1]);
 
     const savedView = readStore(VIEW_KEY, 'tf_view_mode');
     if (savedView === 'list' || savedView === 'grid') setView(savedView);
@@ -2687,6 +3362,7 @@
       }
     }
     await stacksPromise;
+    await loadOfficialTools();
 
     if ($('searchInput')) $('searchInput').value = state.search;
     if ($('sortSelect')) $('sortSelect').value = state.sort;

@@ -138,6 +138,10 @@
                 </div>
               </div>
             </div>
+            <div class="field">
+              <span class="field-label">Official promotion</span>
+              <label class="check check-highlight"><input type="checkbox" name="is_my_tool" /> Mark as My Tool (Built by Us — Promote &amp; Show in My Tools Tab)</label>
+            </div>
             <div class="form-feedback" id="addToolFeedback" aria-live="polite"></div>
             <div class="form-actions">
               <button type="submit" class="btn btn-dark" id="addToolBtn">Add tool</button>
@@ -211,7 +215,44 @@
             </table>
           </div>
         </section>
+
+        <section class="panel" id="adminRadarPanel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title-lg">Trending Radar</h2>
+              <p class="panel-sub">Auto-discover newly launched browser tools from Hacker News and GitHub. Free public APIs, no keys needed.</p>
+            </div>
+            <span class="meta-chip"><span class="meta-dot"></span><span id="radarLastRun">Never run</span></span>
+          </div>
+          <div class="radar-card">
+            <div class="radar-row">
+              <button class="btn btn-dark btn-small" id="runDiscoverBtn" type="button">Run Trending Radar Now</button>
+              <label class="radar-toggle"><input type="checkbox" id="autoDiscoverToggle" checked /> Auto-Discover (every 12h)</label>
+              <label class="radar-toggle"><input type="checkbox" id="autoPublishToggle" checked /> Auto-Publish (off = pending queue)</label>
+            </div>
+            <pre class="radar-log" id="radarLog">Radar idle. Run it to pull fresh trending tools.</pre>
+          </div>
+        </section>
       </div>
+
+      <!-- Broken link reports -->
+      <section class="panel panel-spaced" id="adminReportsPanel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title-lg">Broken link reports</h2>
+            <p class="panel-sub">Links visitors flagged as broken or dead. Check health, fix, or remove them.</p>
+          </div>
+          <span class="meta-chip"><span class="meta-dot"></span><span id="adminReportCount">0</span> reports</span>
+        </div>
+        <div class="table-wrap">
+          <table class="admin-table admin-table-narrow">
+            <thead><tr><th>Tool</th><th>Reason</th><th>Reported</th><th>Actions</th></tr></thead>
+            <tbody id="reportsTableBody">
+              <tr><td colspan="4" class="empty-row">Loading...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       <!-- Manage tools -->
       <section class="panel panel-spaced">

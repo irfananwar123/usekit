@@ -54,7 +54,8 @@ function emptyJsonDb() {
     user_pins: [],
     review_votes: [],
     stacks: [],
-    tool_requests: []
+    tool_requests: [],
+    broken_reports: []
   };
 }
 
@@ -78,6 +79,9 @@ function readJsonDb() {
     parsed.review_votes = parsed.review_votes || [];
     parsed.stacks = parsed.stacks || [];
     parsed.tool_requests = parsed.tool_requests || [];
+    parsed.broken_reports = parsed.broken_reports || [];
+    // Repair pins created before folder support existed.
+    parsed.user_pins = parsed.user_pins.map(p => ({ ...p, folder_name: p.folder_name || 'General' }));
     return parsed;
   } catch (e) {
     console.error('[db] Failed to read JSON DB, recreating:', e.message);
@@ -146,7 +150,8 @@ function normalizeToolRow(t) {
     updated_at: t.updated_at || t.created_at || nowISO(),
     // New fields for My Tools traffic promotion
     is_my_tool: t.is_my_tool !== undefined ? Boolean(t.is_my_tool) : false,
-    source_type: t.source_type || 'manual'
+    source_type: t.source_type || 'manual',
+    reports_count: Number(t.reports_count || 0)
   };
 }
 
@@ -298,6 +303,23 @@ async function initPg() {
     );
   `);
 
+  await pgQuery(`
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
+    );
+  `);
+
+  await pgQuery(`
+    CREATE TABLE IF NOT EXISTS broken_reports (
+      id TEXT PRIMARY KEY,
+      tool_id TEXT NOT NULL REFERENCES tools(id) ON DELETE CASCADE,
+      user_id TEXT,
+      reason TEXT NOT NULL DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
   // Additive repair for tables created by older/partial schema versions.
   // These never delete or rewrite existing values.
   try {
@@ -328,6 +350,7 @@ async function initPg() {
     ['uptime_checked_at', 'BIGINT NOT NULL DEFAULT 0'],
     ['is_my_tool', 'BOOLEAN NOT NULL DEFAULT false'],
     ['source_type', "TEXT NOT NULL DEFAULT 'manual'"],
+    ['reports_count', 'INTEGER NOT NULL DEFAULT 0'],
     ['created_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
     ['updated_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()']
   ];
@@ -401,6 +424,26 @@ async function initPg() {
   await pgQuery(`CREATE INDEX IF NOT EXISTS idx_tools_status ON tools(status);`).catch(() => {});
   await pgQuery(`CREATE INDEX IF NOT EXISTS idx_tools_category ON tools(category);`).catch(() => {});
   await pgQuery(`CREATE INDEX IF NOT EXISTS idx_reviews_tool ON reviews(tool_id);`).catch(() => {});
+  await pgQuery(`CREATE INDEX IF NOT EXISTS idx_tools_my_tool ON tools(is_my_tool);`).catch(() => {});
+  await pgQuery(`CREATE INDEX IF NOT EXISTS idx_broken_reports_tool ON broken_reports(tool_id);`).catch(() => {});
+
+  // Pin folders (Work, College, Coding, ...) with a safe additive migration.
+  try {
+    await pgQuery(`ALTER TABLE user_pins ADD COLUMN IF NOT EXISTS folder_name TEXT DEFAULT 'General'`);
+  } catch (e) {
+    console.warn('[db] Could not add user_pins.folder_name:', e.message);
+  }
+
+  // Preserve values written to the legacy settings table by moving them into site_settings.
+  try {
+    await pgQuery(
+      `INSERT INTO site_settings (key, value)
+       SELECT key, value FROM settings
+       ON CONFLICT (key) DO NOTHING`
+    );
+  } catch (e) {
+    console.warn('[db] Settings migration warning:', e.message);
+  }
 
   console.log('[db] PostgreSQL ready.');
 }
@@ -619,6 +662,7 @@ const db = {
       open_source: toBool(data.open_source, false),
       is_my_tool: data.is_my_tool !== undefined ? Boolean(data.is_my_tool) : false,
       source_type: data.source_type || 'manual',
+      reports_count: Number(data.reports_count || 0),
       uptime_status: normalizeUptime(data.uptime_status),
       uptime_ms: Number(data.uptime_ms || 0),
       uptime_checked_at: Number(data.uptime_checked_at || 0),
@@ -627,9 +671,9 @@ const db = {
     };
     if (USE_PG) {
       await pgQuery(
-        `INSERT INTO tools (id,name,slug,url,description,category,tags,logo,badge,featured,is_new,trending_score,clicks,status,submitted_by,pricing,no_login,no_watermark,open_source,is_my_tool,source_type,uptime_status,uptime_ms,uptime_checked_at,created_at,updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
-        [tool.id, tool.name, tool.slug, tool.url, tool.description, tool.category, JSON.stringify(tool.tags), tool.logo, tool.badge, tool.featured, tool.is_new, tool.trending_score, tool.clicks, tool.status, tool.submitted_by, tool.pricing, tool.no_login, tool.no_watermark, tool.open_source, tool.uptime_status, tool.uptime_ms, tool.uptime_checked_at, tool.created_at, tool.updated_at]
+        `INSERT INTO tools (id,name,slug,url,description,category,tags,logo,badge,featured,is_new,trending_score,clicks,status,submitted_by,pricing,no_login,no_watermark,open_source,is_my_tool,source_type,reports_count,uptime_status,uptime_ms,uptime_checked_at,created_at,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+        [tool.id, tool.name, tool.slug, tool.url, tool.description, tool.category, JSON.stringify(tool.tags), tool.logo, tool.badge, tool.featured, tool.is_new, tool.trending_score, tool.clicks, tool.status, tool.submitted_by, tool.pricing, tool.no_login, tool.no_watermark, tool.open_source, tool.is_my_tool, tool.source_type, tool.reports_count, tool.uptime_status, tool.uptime_ms, tool.uptime_checked_at, tool.created_at, tool.updated_at]
       );
       return tool;
     }
@@ -656,10 +700,13 @@ const db = {
       next.no_login = patch.no_login !== undefined ? toBool(patch.no_login, true) : toBool(existing.no_login, true);
       next.no_watermark = patch.no_watermark !== undefined ? toBool(patch.no_watermark, true) : toBool(existing.no_watermark, true);
       next.open_source = patch.open_source !== undefined ? toBool(patch.open_source, false) : toBool(existing.open_source, false);
+      next.is_my_tool = patch.is_my_tool !== undefined ? Boolean(patch.is_my_tool) : !!existing.is_my_tool;
+      next.source_type = patch.source_type !== undefined ? String(patch.source_type || 'manual') : (existing.source_type || 'manual');
+      next.reports_count = patch.reports_count !== undefined ? Math.max(0, Number(patch.reports_count) || 0) : Number(existing.reports_count || 0);
       next.updated_at = nowISO();
       await pgQuery(
-        `UPDATE tools SET name=$2, slug=$3, url=$4, description=$5, category=$6, tags=$7, logo=$8, badge=$9, featured=$10, is_new=$11, trending_score=$12, clicks=$13, status=$14, updated_at=$15, pricing=$16, no_login=$17, no_watermark=$18, open_source=$19 WHERE id=$1`,
-        [id, next.name, next.slug, next.url, next.description, next.category, JSON.stringify(next.tags || []), next.logo || '', next.badge || '', !!next.featured, !!next.is_new, Number(next.trending_score || 0), Number(next.clicks || 0), next.status || 'approved', next.updated_at, next.pricing, next.no_login, next.no_watermark, next.open_source]
+        `UPDATE tools SET name=$2, slug=$3, url=$4, description=$5, category=$6, tags=$7, logo=$8, badge=$9, featured=$10, is_new=$11, trending_score=$12, clicks=$13, status=$14, updated_at=$15, pricing=$16, no_login=$17, no_watermark=$18, open_source=$19, is_my_tool=$20, source_type=$21, reports_count=$22 WHERE id=$1`,
+        [id, next.name, next.slug, next.url, next.description, next.category, JSON.stringify(next.tags || []), next.logo || '', next.badge || '', !!next.featured, !!next.is_new, Number(next.trending_score || 0), Number(next.clicks || 0), next.status || 'approved', next.updated_at, next.pricing, next.no_login, next.no_watermark, next.open_source, !!next.is_my_tool, next.source_type, Number(next.reports_count || 0)]
       );
       return await this.getToolById(id);
     }
@@ -712,6 +759,7 @@ const db = {
     j.reviews = j.reviews.filter(r => r.tool_id !== id);
     j.user_pins = j.user_pins.filter(p => p.tool_id !== id);
     j.tools = j.tools.filter(t => t.id !== id);
+    j.broken_reports = (j.broken_reports || []).filter(r => r.tool_id !== id);
     writeJsonDb(j);
     return true;
   },
@@ -730,8 +778,8 @@ const db = {
           deleted = r.rowCount || 0;
           // Persist the flag so starter tools are never re-seeded.
           await client.query(
-            `INSERT INTO settings (key, value, updated_at) VALUES ('starter_seeded', '1', NOW())
-             ON CONFLICT (key) DO UPDATE SET value = '1', updated_at = NOW()`
+            `INSERT INTO site_settings (key, value) VALUES ('starter_seeded', '1')
+             ON CONFLICT (key) DO UPDATE SET value = '1'`
           );
           await client.query('COMMIT');
         } catch (e) {
@@ -786,6 +834,7 @@ const db = {
     j.reviews = j.reviews.filter(r => !idSet.has(r.tool_id));
     j.user_pins = j.user_pins.filter(p => !idSet.has(p.tool_id));
     j.tools = j.tools.filter(t => !idSet.has(t.id));
+    j.broken_reports = (j.broken_reports || []).filter(r => !idSet.has(r.tool_id));
     writeJsonDb(j);
     return { deleted: before - j.tools.length };
   },
@@ -839,8 +888,11 @@ const db = {
   /* ---------- Settings ---------- */
   async getSetting(key) {
     if (USE_PG) {
-      const r = await pgQuery('SELECT value FROM settings WHERE key = $1 LIMIT 1', [key]);
-      return r.rows[0] ? r.rows[0].value : undefined;
+      const r = await pgQuery('SELECT value FROM site_settings WHERE key = $1 LIMIT 1', [key]);
+      if (r.rows[0]) return r.rows[0].value;
+      // Fallback for values that only exist in the legacy settings table.
+      const legacy = await pgQuery('SELECT value FROM settings WHERE key = $1 LIMIT 1', [key]);
+      return legacy.rows[0] ? legacy.rows[0].value : undefined;
     }
     const j = readJsonDb();
     return j.settings[key];
@@ -849,8 +901,8 @@ const db = {
   async setSetting(key, value) {
     if (USE_PG) {
       await pgQuery(
-        `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, NOW())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+        `INSERT INTO site_settings (key, value) VALUES ($1, $2)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
         [key, String(value)]
       );
       return;
@@ -858,6 +910,75 @@ const db = {
     const j = readJsonDb();
     j.settings[key] = String(value);
     writeJsonDb(j);
+  },
+
+  /* ---------- Broken link reports ---------- */
+  async createBrokenReport({ tool_id, user_id = null, reason = '' }) {
+    const report = {
+      id: uid('rep_'),
+      tool_id,
+      user_id: user_id || null,
+      reason: String(reason || '').trim().slice(0, 500),
+      created_at: nowISO()
+    };
+    if (USE_PG) {
+      await pgQuery(
+        'INSERT INTO broken_reports (id, tool_id, user_id, reason, created_at) VALUES ($1,$2,$3,$4,$5)',
+        [report.id, report.tool_id, report.user_id, report.reason, report.created_at]
+      );
+      await pgQuery('UPDATE tools SET reports_count = COALESCE(reports_count, 0) + 1 WHERE id = $1', [tool_id]);
+      return report;
+    }
+    const j = readJsonDb();
+    j.broken_reports = j.broken_reports || [];
+    j.broken_reports.push(report);
+    const tool = j.tools.find(t => t.id === tool_id);
+    if (tool) tool.reports_count = Number(tool.reports_count || 0) + 1;
+    writeJsonDb(j);
+    return report;
+  },
+
+  async listBrokenReports() {
+    if (USE_PG) {
+      const r = await pgQuery(
+        `SELECT br.*, t.name AS tool_name, t.url AS tool_url
+         FROM broken_reports br LEFT JOIN tools t ON t.id = br.tool_id
+         ORDER BY br.created_at DESC`
+      );
+      return r.rows;
+    }
+    const j = readJsonDb();
+    const byId = new Map(j.tools.map(t => [t.id, t]));
+    return (j.broken_reports || [])
+      .map(r => ({ ...r, tool_name: byId.get(r.tool_id)?.name || '', tool_url: byId.get(r.tool_id)?.url || '' }))
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  },
+
+  async deleteBrokenReport(id) {
+    if (USE_PG) {
+      const r = await pgQuery('DELETE FROM broken_reports WHERE id = $1 RETURNING tool_id', [id]);
+      const toolId = r.rows[0] ? r.rows[0].tool_id : null;
+      if (toolId) {
+        await pgQuery('UPDATE tools SET reports_count = GREATEST(0, COALESCE(reports_count, 0) - 1) WHERE id = $1', [toolId]);
+      }
+      return r.rowCount > 0;
+    }
+    const j = readJsonDb();
+    const report = (j.broken_reports || []).find(r => r.id === id);
+    if (!report) return false;
+    j.broken_reports = j.broken_reports.filter(r => r.id !== id);
+    const tool = j.tools.find(t => t.id === report.tool_id);
+    if (tool) tool.reports_count = Math.max(0, Number(tool.reports_count || 0) - 1);
+    writeJsonDb(j);
+    return true;
+  },
+
+  async countBrokenReports() {
+    if (USE_PG) {
+      const r = await pgQuery('SELECT COUNT(*)::int AS c FROM broken_reports');
+      return r.rows[0].c;
+    }
+    return (readJsonDb().broken_reports || []).length;
   },
 
   /* ---------- Reviews ---------- */
@@ -979,15 +1100,47 @@ const db = {
     return j.user_pins.filter(p => p.user_id === userId).map(p => p.tool_id);
   },
 
-  async togglePin(userId, toolId) {
+  async getUserPinDetails(userId) {
+    if (USE_PG) {
+      const r = await pgQuery(
+        'SELECT tool_id, COALESCE(folder_name, \'General\') AS folder_name FROM user_pins WHERE user_id = $1 ORDER BY created_at DESC',
+        [userId]
+      );
+      return r.rows.map(x => ({ tool_id: x.tool_id, folder_name: x.folder_name || 'General' }));
+    }
+    const j = readJsonDb();
+    return j.user_pins
+      .filter(p => p.user_id === userId)
+      .map(p => ({ tool_id: p.tool_id, folder_name: p.folder_name || 'General' }));
+  },
+
+  async setPinFolder(userId, toolId, folderName) {
+    const folder = String(folderName || 'General').trim().slice(0, 40) || 'General';
+    if (USE_PG) {
+      const r = await pgQuery(
+        'UPDATE user_pins SET folder_name = $3 WHERE user_id = $1 AND tool_id = $2',
+        [userId, toolId, folder]
+      );
+      return r.rowCount > 0 ? { ok: true, folder_name: folder } : { ok: false };
+    }
+    const j = readJsonDb();
+    const pin = j.user_pins.find(p => p.user_id === userId && p.tool_id === toolId);
+    if (!pin) return { ok: false };
+    pin.folder_name = folder;
+    writeJsonDb(j);
+    return { ok: true, folder_name: folder };
+  },
+
+  async togglePin(userId, toolId, folderName = 'General') {
+    const folder = String(folderName || 'General').trim().slice(0, 40) || 'General';
     if (USE_PG) {
       const exists = await pgQuery('SELECT 1 FROM user_pins WHERE user_id=$1 AND tool_id=$2', [userId, toolId]);
       if (exists.rowCount > 0) {
         await pgQuery('DELETE FROM user_pins WHERE user_id=$1 AND tool_id=$2', [userId, toolId]);
         return { pinned: false };
       }
-      await pgQuery('INSERT INTO user_pins (user_id, tool_id, created_at) VALUES ($1,$2,NOW())', [userId, toolId]);
-      return { pinned: true };
+      await pgQuery('INSERT INTO user_pins (user_id, tool_id, folder_name, created_at) VALUES ($1,$2,$3,NOW())', [userId, toolId, folder]);
+      return { pinned: true, folder_name: folder };
     }
     const j = readJsonDb();
     const idx = j.user_pins.findIndex(p => p.user_id === userId && p.tool_id === toolId);
@@ -996,9 +1149,9 @@ const db = {
       writeJsonDb(j);
       return { pinned: false };
     }
-    j.user_pins.push({ user_id: userId, tool_id: toolId, created_at: nowISO() });
+    j.user_pins.push({ user_id: userId, tool_id: toolId, folder_name: folder, created_at: nowISO() });
     writeJsonDb(j);
-    return { pinned: true };
+    return { pinned: true, folder_name: folder };
   },
 
   /* ---------- Health checks ---------- */

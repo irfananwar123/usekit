@@ -52,7 +52,7 @@
       <nav class="nav-links" id="mainNav">
         <a href="#top-apps" class="nav-link" data-scroll="top-apps">Top Apps</a>
         <a href="#directory" class="nav-link active" data-scroll="directory">Directory</a>
-        <a href="#my-tools" class="nav-link" data-scroll="my-tools">My Tools</a>
+        <a href="/my-tools" class="nav-link" id="navMyTools">My Tools</a>
         <a href="#stacks" class="nav-link" data-scroll="stacks">Stacks</a>
         <a href="#submit" class="nav-link" data-scroll="submit">Submit Tool</a>
         <a href="#faq" class="nav-link" data-scroll="faq">FAQ</a>
@@ -157,6 +157,10 @@
               <span class="split-arrow" aria-hidden="true">→</span>
             </a>
             <a class="btn btn-soft" href="#submit" data-scroll="submit">Submit a Tool</a>
+            <button class="btn btn-ghost" id="quickUtilsBtn" type="button" title="JSON, QR code, counter, case converter, password (press ? for shortcuts)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m13 2-9 13h6l-1 7 9-13h-6l1-7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+              Quick Utilities
+            </button>
           </div>
 
           <div class="hero-bento">
@@ -186,6 +190,31 @@
               </div>
             </article>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- OFFICIAL MY TOOLS SHOWCASE -->
+    <section class="section official-tools-section" id="official-tools" aria-label="My Tools built by UseKit">
+      <div class="container">
+        <div class="section-head section-head-row">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>My Tools</p>
+            <h2 class="section-title">Built by UseKit — <span class="accent-word">Our Official Tools</span></h2>
+            <p class="section-sub">Made by the UseKit team and marked Official. Everyone can launch them, no account needed.</p>
+          </div>
+          <div class="section-head-actions">
+            <button class="icon-btn" id="officialPrev" aria-label="Scroll official tools left">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M15 19l-7-7 7-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+            <button class="icon-btn" id="officialNext" aria-label="Scroll official tools right">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="official-rail" id="officialToolsRail" aria-label="Official UseKit tools"></div>
+        <div class="stacks-empty" id="officialToolsEmpty" hidden>
+          <p class="muted">No official tools published yet. Admins can mark tools as “My Tool” from the dashboard.</p>
         </div>
       </div>
     </section>
@@ -259,6 +288,18 @@
           </div>
         </div>
 
+        <div class="goal-bar" id="goalBar" aria-label="What do you need to do today?">
+          <span class="goal-label">What do you need to do today?</span>
+          <div class="goal-pills">
+            <button class="goal-pill" type="button" data-goal="pdf"><span class="goal-emoji" aria-hidden="true">📄</span>Compress / Edit PDF</button>
+            <button class="goal-pill" type="button" data-goal="bg"><span class="goal-emoji" aria-hidden="true">🖼️</span>Remove Image BG</button>
+            <button class="goal-pill" type="button" data-goal="writing"><span class="goal-emoji" aria-hidden="true">✍️</span>AI Writing &amp; Study</button>
+            <button class="goal-pill" type="button" data-goal="json"><span class="goal-emoji" aria-hidden="true">{ }</span>Format Code / JSON</button>
+            <button class="goal-pill" type="button" data-goal="convert"><span class="goal-emoji" aria-hidden="true">🔁</span>Convert Files</button>
+            <button class="goal-pill" type="button" data-goal="my_tools"><span class="goal-emoji" aria-hidden="true">✨</span>My Own Tools</button>
+          </div>
+        </div>
+
         <div class="directory-toolbar">
           <div class="search-wrap">
             <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.6"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -296,6 +337,7 @@
             <button class="pill-filter" id="filterTop" data-quick="top">Top Apps</button>
             <button class="pill-filter" id="filterNew" data-quick="new">New</button>
             <button class="pill-filter" id="filterPinned" data-quick="pinned">Pinned</button>
+            <button class="pill-filter pill-official" id="filterMyTools" data-quick="my_tools" data-filter="my_tools">✨ My Tools</button>
           </div>
         </div>
 
@@ -305,6 +347,12 @@
           <button class="pill-filter trust-filter-pill" id="filterNoLogin" data-quick="no_login"><span class="trust-dot login"></span>No Signup Needed</button>
           <button class="pill-filter trust-filter-pill" id="filterNoWatermark" data-quick="no_watermark"><span class="trust-dot mark"></span>No Watermark</button>
           <button class="pill-filter trust-filter-pill" id="filterOpenSource" data-quick="open_source"><span class="trust-dot oss"></span>Open Source</button>
+        </div>
+
+        <div class="pin-folder-row" id="pinFolderRow" hidden>
+          <span class="trust-filter-label">Pinned folders</span>
+          <div class="pin-folder-chips" id="pinFolderChips"></div>
+          <button class="btn btn-soft btn-small" id="exportPinsBtn" type="button" title="Download your pins as browser bookmarks">Export pins (.html)</button>
         </div>
 
         <div class="tag-bar" id="tagBar" aria-label="Popular tags"></div>
@@ -761,7 +809,121 @@
       <div class="preview-frame-wrap">
         <iframe id="previewFrame" class="preview-frame" title="Tool preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" loading="lazy" referrerpolicy="no-referrer" src="about:blank"></iframe>
       </div>
+      <div class="preview-promo" id="previewPromo" hidden></div>
     </aside>
+  </div>
+
+  <!-- QUICK UTILITIES DRAWER (100% client-side, zero network) -->
+  <div class="drawer-overlay" id="quickUtilsDrawer" aria-hidden="true">
+    <aside class="drawer-panel quick-utils-panel" role="dialog" aria-modal="true" aria-labelledby="quickUtilsTitle">
+      <div class="drawer-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Zero-lag helpers</p>
+          <h2 class="drawer-title" id="quickUtilsTitle">Quick Utilities</h2>
+        </div>
+        <button class="modal-close drawer-close" id="quickUtilsClose" aria-label="Close quick utilities">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="quick-utils-tabs" id="quickUtilsTabs" role="tablist" aria-label="Quick utility tabs">
+        <button class="quick-tab active" type="button" data-quick-tab="json" role="tab" aria-selected="true">JSON</button>
+        <button class="quick-tab" type="button" data-quick-tab="qr" role="tab" aria-selected="false">QR Code</button>
+        <button class="quick-tab" type="button" data-quick-tab="count" role="tab" aria-selected="false">Counter</button>
+        <button class="quick-tab" type="button" data-quick-tab="case" role="tab" aria-selected="false">Case / URL</button>
+        <button class="quick-tab" type="button" data-quick-tab="password" role="tab" aria-selected="false">Password</button>
+      </div>
+      <div class="drawer-body quick-utils-body">
+        <section class="quick-pane active" data-quick-pane="json">
+          <label class="field"><span class="field-label">Paste JSON</span>
+            <textarea class="input textarea" id="quJsonInput" rows="6" placeholder='{"hello":"world"}' spellcheck="false"></textarea>
+          </label>
+          <div class="quick-actions">
+            <button class="btn btn-dark btn-small" id="quJsonFormat" type="button">Format</button>
+            <button class="btn btn-soft btn-small" id="quJsonMinify" type="button">Minify</button>
+            <button class="btn btn-ghost btn-small" id="quJsonValidate" type="button">Validate</button>
+            <button class="btn btn-ghost btn-small" id="quJsonClear" type="button">Clear</button>
+          </div>
+          <div class="quick-status" id="quJsonStatus" aria-live="polite"></div>
+          <pre class="quick-output" id="quJsonOutput" hidden></pre>
+        </section>
+
+        <section class="quick-pane" data-quick-pane="qr">
+          <label class="field"><span class="field-label">Text or link</span>
+            <input class="input" id="quQrInput" placeholder="https://example.com" />
+          </label>
+          <div class="quick-actions">
+            <button class="btn btn-dark btn-small" id="quQrGenerate" type="button">Generate QR</button>
+            <button class="btn btn-ghost btn-small" id="quQrDownload" type="button" disabled>Download SVG</button>
+          </div>
+          <div class="quick-status" id="quQrStatus" aria-live="polite"></div>
+          <div class="qr-preview" id="quQrPreview"></div>
+        </section>
+
+        <section class="quick-pane" data-quick-pane="count">
+          <label class="field"><span class="field-label">Text to count</span>
+            <textarea class="input textarea" id="quCountInput" rows="7" placeholder="Paste an article, essay, or caption..." spellcheck="false"></textarea>
+          </label>
+          <div class="quick-stats" id="quCountStats">
+            <div class="quick-stat"><span class="quick-stat-num" id="quCountWords">0</span><span class="quick-stat-label">Words</span></div>
+            <div class="quick-stat"><span class="quick-stat-num" id="quCountChars">0</span><span class="quick-stat-label">Characters</span></div>
+            <div class="quick-stat"><span class="quick-stat-num" id="quCountCharsNoSpace">0</span><span class="quick-stat-label">No spaces</span></div>
+            <div class="quick-stat"><span class="quick-stat-num" id="quCountSentences">0</span><span class="quick-stat-label">Sentences</span></div>
+            <div class="quick-stat"><span class="quick-stat-num" id="quCountRead">0m</span><span class="quick-stat-label">Reading time</span></div>
+          </div>
+        </section>
+
+        <section class="quick-pane" data-quick-pane="case">
+          <label class="field"><span class="field-label">Text</span>
+            <textarea class="input textarea" id="quCaseInput" rows="5" placeholder="Paste text, a title, or a URL..." spellcheck="false"></textarea>
+          </label>
+          <div class="quick-actions">
+            <button class="btn btn-soft btn-small" data-case="upper" type="button">UPPER</button>
+            <button class="btn btn-soft btn-small" data-case="lower" type="button">lower</button>
+            <button class="btn btn-soft btn-small" data-case="title" type="button">Title Case</button>
+            <button class="btn btn-soft btn-small" data-case="sentence" type="button">Sentence case</button>
+            <button class="btn btn-ghost btn-small" data-case="urlencode" type="button">URL encode</button>
+            <button class="btn btn-ghost btn-small" data-case="urldecode" type="button">URL decode</button>
+          </div>
+          <div class="quick-status" id="quCaseStatus" aria-live="polite"></div>
+          <pre class="quick-output" id="quCaseOutput" hidden></pre>
+        </section>
+
+        <section class="quick-pane" data-quick-pane="password">
+          <div class="quick-actions quick-password-opts">
+            <label class="field field-inline"><span class="field-label">Length</span><input class="input input-tiny" id="quPassLength" type="number" min="8" max="64" value="20" /></label>
+            <label class="check"><input type="checkbox" id="quPassUpper" checked /> A-Z</label>
+            <label class="check"><input type="checkbox" id="quPassLower" checked /> a-z</label>
+            <label class="check"><input type="checkbox" id="quPassNumbers" checked /> 0-9</label>
+            <label class="check"><input type="checkbox" id="quPassSymbols" checked /> !@#</label>
+          </div>
+          <div class="quick-actions">
+            <button class="btn btn-dark btn-small" id="quPassGenerate" type="button">Generate password</button>
+            <button class="btn btn-ghost btn-small" id="quPassCopy" type="button">Copy</button>
+          </div>
+          <div class="quick-status" id="quPassStatus" aria-live="polite"></div>
+          <input class="input quick-pass-output" id="quPassOutput" readonly value="" aria-label="Generated password" />
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <!-- KEYBOARD SHORTCUTS OVERLAY -->
+  <div class="modal-overlay" id="shortcutsModal" aria-hidden="true">
+    <div class="modal shortcuts-modal" role="dialog" aria-modal="true" aria-labelledby="shortcutsTitle">
+      <button class="modal-close" id="shortcutsClose" aria-label="Close shortcuts">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <div class="shortcuts-body">
+        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Power user</p>
+        <h2 class="auth-title" id="shortcutsTitle">Keyboard shortcuts</h2>
+        <ul class="shortcuts-list">
+          <li><kbd>/</kbd><span>Jump to search / command palette</span></li>
+          <li><kbd>Ctrl K</kbd><span>Open the command palette</span></li>
+          <li><kbd>Esc</kbd><span>Close any modal, drawer, or palette</span></li>
+          <li><kbd>?</kbd><span>Show this shortcuts sheet</span></li>
+        </ul>
+      </div>
+    </div>
   </div>
 
   <div class="toast-wrap" id="toastWrap" aria-live="polite" aria-atomic="true"></div>

@@ -14,6 +14,7 @@
     reviews: [],
     stacks: [],
     requests: [],
+    reports: [],
     toolFilter: '',
     selectedIds: new Set()
   };
@@ -170,8 +171,26 @@
     renderReviews();
   }
 
+  async function loadReports() {
+    const data = await api('/api/admin/reports', { method: 'GET', headers: {} });
+    state.reports = data.reports || [];
+    renderReports();
+  }
+
+  async function loadRadarSettings() {
+    const data = await api('/api/admin/settings', { method: 'GET', headers: {} });
+    const s = data.settings || {};
+    const auto = $('autoDiscoverToggle');
+    const publish = $('autoPublishToggle');
+    if (auto) auto.checked = String(s.auto_discover_enabled ?? '1') !== '0';
+    if (publish) publish.checked = String(s.auto_discover_publish ?? '1') !== '0';
+    const last = Number(s.last_discover_at || 0);
+    const label = $('radarLastRun');
+    if (label) label.textContent = last ? `Last run ${fmtDate(new Date(last).toISOString())}` : 'Never run';
+  }
+
   async function refreshAll() {
-    await Promise.all([loadSummary(), loadTools(), loadUsers(), loadReviews(), loadStacks(), loadRequests()]);
+    await Promise.all([loadSummary(), loadTools(), loadUsers(), loadReviews(), loadStacks(), loadRequests(), loadReports()]);
   }
 
   // ----------------------------- Renderers -----------------------------
@@ -277,7 +296,7 @@
         </td>
         <td>${Number(t.clicks || 0).toLocaleString()}</td>
         <td>
-          ${t.featured ? '<span class="mini-badge featured">FEATURED</span> ' : ''}${t.is_new ? '<span class="mini-badge new">NEW</span> ' : ''}
+          ${t.is_my_tool ? '<span class="mini-badge official">OFFICIAL</span> ' : ''}${t.featured ? '<span class="mini-badge featured">FEATURED</span> ' : ''}${t.is_new ? '<span class="mini-badge new">NEW</span> ' : ''}
           ${trustSummaryHtml(t)}
         </td>
         <td>
@@ -339,6 +358,7 @@
         <div class="check-row">
           <label class="check"><input type="checkbox" data-f="featured" ${t.featured?'checked':''}> Featured</label>
           <label class="check"><input type="checkbox" data-f="is_new" ${t.is_new?'checked':''}> New</label>
+          <label class="check"><input type="checkbox" data-f="is_my_tool" ${t.is_my_tool?'checked':''}> My Tool (Official)</label>
           <label class="check"><input type="checkbox" data-f="no_login" ${t.no_login !== false && t.no_login !== 0 ? 'checked' : ''}> No login</label>
           <label class="check"><input type="checkbox" data-f="no_watermark" ${t.no_watermark !== false && t.no_watermark !== 0 ? 'checked' : ''}> No watermark</label>
           <label class="check"><input type="checkbox" data-f="open_source" ${t.open_source?'checked':''}> Open source</label>
@@ -420,6 +440,106 @@
     qsa('[data-delete-review]', tbody).forEach(btn => btn.addEventListener('click', () => deleteReview(btn.dataset.deleteReview)));
   }
 
+  function renderReports() {
+    const tbody = $('reportsTableBody');
+    const count = $('adminReportCount');
+    if (count) count.textContent = String(state.reports.length);
+    if (!tbody) return;
+    if (!state.reports.length) {
+      tbody.innerHTML = '<tr><td colspan="4" class="empty-row">No broken link reports. All links look healthy.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = state.reports.slice(0, 100).map(r => `
+      <tr>
+        <td>
+          <div class="table-tool">
+            <div style="min-width:0;">
+              <div class="table-tool-name">${escapeHtml(r.tool_name || 'Deleted tool')}</div>
+              <div class="table-tool-url" title="${escapeHtml(r.tool_url || '')}">${escapeHtml(domainFromUrl(r.tool_url) || r.tool_url || '')}</div>
+            </div>
+          </div>
+        </td>
+        <td><div class="table-clamp" title="${escapeHtml(r.reason || '')}">${escapeHtml(r.reason || 'Broken link')}</div></td>
+        <td class="table-nowrap">${fmtDate(r.created_at)}</td>
+        <td>
+          <div class="table-actions">
+            <button class="btn-xs btn-xs-ghost" data-report-health="${escapeHtml(r.tool_id)}">Check Health</button>
+            <button class="btn-xs btn-xs-ghost" data-report-edit="${escapeHtml(r.tool_id)}">Edit</button>
+            <button class="btn-xs btn-xs-danger" data-report-delete="${escapeHtml(r.id)}">Delete</button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+    qsa('[data-report-health]', tbody).forEach(btn => btn.addEventListener('click', () => checkToolHealth(btn.dataset.reportHealth, btn)));
+    qsa('[data-report-edit]', tbody).forEach(btn => btn.addEventListener('click', () => {
+      renderToolsTable();
+      const row = document.getElementById(`edit-row-${btn.dataset.reportEdit}`);
+      if (row) {
+        row.style.display = 'table-row';
+        row.scrollIntoView({ block: 'center' });
+      } else {
+        showToast('This tool no longer exists in the catalog.', 'error');
+      }
+    }));
+    qsa('[data-report-delete]', tbody).forEach(btn => btn.addEventListener('click', () => deleteReport(btn.dataset.reportDelete)));
+  }
+
+  async function deleteReport(id) {
+    if (!confirm('Clear this report? The tool itself stays in the catalog.')) return;
+    try {
+      await api(`/api/admin/reports/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      showToast('Report cleared.', 'success');
+      await loadReports();
+    } catch (err) {
+      fail('Delete report failed', err);
+      showToast('Delete report failed: ' + (err.message || 'Unknown error'), 'error');
+    }
+  }
+
+  async function runDiscoveryNow() {
+    const btn = $('runDiscoverBtn');
+    const log = $('radarLog');
+    if (btn) { btn.disabled = true; btn.textContent = 'Scanning...'; }
+    if (log) log.textContent = 'Contacting Hacker News and GitHub, scraping candidates...';
+    try {
+      const data = await api('/api/admin/discover-now', { method: 'POST', body: {} });
+      const lines = [
+        `Checked ${data.checkedCount || 0} candidate(s), added ${data.addedCount || 0} tool(s).`,
+        data.published ? 'Saved as approved (auto-publish ON).' : 'Saved as pending (auto-publish OFF).'
+      ];
+      (data.toolsAdded || []).forEach(t => lines.push(`+ ${t.name} -> ${t.url} [${t.category}] #${(t.tags || []).join(' #')}`));
+      if (!data.addedCount) lines.push('No new unique tools this run - the catalog already covers these domains.');
+      if (log) log.textContent = lines.join('\n');
+      showToast(`Radar added ${data.addedCount || 0} tool(s).`, 'success');
+      await Promise.all([loadTools(), loadSummary(), loadRadarSettings()]);
+    } catch (err) {
+      if (log) log.textContent = 'Radar failed: ' + (err.message || 'Unknown error');
+      fail('Trending discovery failed', err);
+      showToast('Trending radar failed: ' + (err.message || 'Unknown error'), 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Run Trending Radar Now'; }
+    }
+  }
+
+  async function saveRadarSettings() {
+    try {
+      const data = await api('/api/admin/settings', {
+        method: 'POST',
+        body: {
+          auto_discover_enabled: !!($('autoDiscoverToggle') && $('autoDiscoverToggle').checked),
+          auto_discover_publish: !!($('autoPublishToggle') && $('autoPublishToggle').checked)
+        }
+      });
+      const s = data.settings || {};
+      const log = $('radarLog');
+      if (log) log.textContent = `Settings saved. Auto-discover ${String(s.auto_discover_enabled) === '0' ? 'OFF' : 'ON'}, auto-publish ${String(s.auto_discover_publish) === '0' ? 'OFF' : 'ON'}.`;
+      showToast('Radar settings saved.', 'success');
+    } catch (err) {
+      fail('Save radar settings failed', err);
+      showToast('Could not save radar settings: ' + (err.message || 'Unknown error'), 'error');
+    }
+  }
+
   // ----------------------------- Actions -----------------------------
   async function addTool(e) {
     e.preventDefault();
@@ -439,7 +559,8 @@
       pricing: form.pricing ? form.pricing.value : 'free',
       no_login: form.no_login ? form.no_login.checked : true,
       no_watermark: form.no_watermark ? form.no_watermark.checked : true,
-      open_source: form.open_source ? form.open_source.checked : false
+      open_source: form.open_source ? form.open_source.checked : false,
+      is_my_tool: !!(form.is_my_tool && form.is_my_tool.checked)
     };
     if (!payload.name || !payload.url) { setFeedback(feedback, 'Name and URL are required.', 'error'); return; }
     const btn = $('addToolBtn');
@@ -591,7 +712,8 @@
       pricing: get('pricing') ? get('pricing').value : 'free',
       no_login: get('no_login') ? get('no_login').checked : true,
       no_watermark: get('no_watermark') ? get('no_watermark').checked : true,
-      open_source: get('open_source') ? get('open_source').checked : false
+      open_source: get('open_source') ? get('open_source').checked : false,
+      is_my_tool: get('is_my_tool') ? get('is_my_tool').checked : false
     };
   }
 
@@ -810,8 +932,16 @@
     const clearAll = $('clearAllToolsBtn');
     if (clearAll) clearAll.addEventListener('click', clearAllTools);
 
+    const runBtn = $('runDiscoverBtn');
+    if (runBtn) runBtn.addEventListener('click', runDiscoveryNow);
+    const autoToggle = $('autoDiscoverToggle');
+    if (autoToggle) autoToggle.addEventListener('change', saveRadarSettings);
+    const publishToggle = $('autoPublishToggle');
+    if (publishToggle) publishToggle.addEventListener('change', saveRadarSettings);
+
     try {
       await refreshAll();
+      await loadRadarSettings();
     } catch (err) {
       console.error(err);
       fail('Failed to load admin data', err);

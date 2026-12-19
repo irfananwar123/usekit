@@ -11,6 +11,8 @@ const crypto = require('crypto');
 const cookieParser = require('cookie-parser');
 const cors = require('cors');
 const { db, slugify, nowISO } = require('./db');
+const seo = require('./seo');
+const discover = require('./discover');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -126,6 +128,22 @@ function pick(obj, keys) {
   const out = {};
   for (const k of keys) if (obj[k] !== undefined) out[k] = obj[k];
   return out;
+}
+
+// Fill in missing category/tags with the Auto-SEO Tagger for every tool source.
+function withAutoSeo({ name, description, url, category, tags, keywords }) {
+  const providedTags = Array.isArray(tags) ? tags.filter(Boolean) : [];
+  const result = seo.autoGenerateSeoTags(name, description, url, keywords || '');
+  const finalCategory = (category && String(category).trim() && category !== 'Other') ? category : (result.category || 'Other');
+  const finalTags = providedTags.length ? providedTags : result.tags;
+  return { category: finalCategory, tags: finalTags };
+}
+
+const SOURCE_TYPES = ['manual', 'my_tool', 'auto_trending', 'community'];
+function adminSourceType(body, isMyTool) {
+  if (isMyTool) return 'my_tool';
+  const raw = String(body && body.source_type || '').trim();
+  return SOURCE_TYPES.includes(raw) && raw !== 'my_tool' ? raw : 'manual';
 }
 
 /* ----------------------------- Auth (scrypt + signed cookie) ----------------------------- */
@@ -561,6 +579,9 @@ function toolCard(t) {
     uptime_checked_at: Number(t.uptime_checked_at || 0),
     submitted_by: t.submitted_by || null,
     status: t.status || 'approved',
+    is_my_tool: !!t.is_my_tool,
+    source_type: t.source_type || 'manual',
+    reports_count: Number(t.reports_count || 0),
     created_at: t.created_at
   };
 }
@@ -596,14 +617,26 @@ app.post('/api/tools/:id/click', async (req, res) => {
   }
 });
 
+// Official "My Tools" built by UseKit - public for every visitor.
+app.get('/api/my-tools', async (req, res) => {
+  try {
+    const tools = await db.listTools({ status: 'approved' });
+    const official = tools.filter(t => t.is_my_tool).map(toolCard);
+    res.json({ tools: official });
+  } catch (e) {
+    console.error('List official tools error:', e);
+    res.status(500).json({ error: 'Failed to load My Tools.' });
+  }
+});
+
 // Submit tool (logged in user) - goes to pending
 app.post('/api/tools/submit', requireAuth, async (req, res) => {
   try {
     const name = safeStr(req.body.name, 80);
     const url = normalizeUrl(req.body.url);
     const description = safeStr(req.body.description, 500);
-    const category = safeStr(req.body.category, 40) || 'Other';
-    const tags = parseTags(req.body.tags);
+    const requestedCategory = safeStr(req.body.category, 40);
+    const requestedTags = parseTags(req.body.tags);
     if (name.length < 2) return res.status(400).json({ error: 'Tool name is required.' });
     if (!url) return res.status(400).json({ error: 'A valid website URL is required.' });
     if (description.length < 10) return res.status(400).json({ error: 'Please provide a short description (at least 10 characters).' });
@@ -618,6 +651,11 @@ app.post('/api/tools/submit', requireAuth, async (req, res) => {
       try { logo = (await scrapeLogoForUrl(url)).logo || ''; } catch { logo = ''; }
     }
 
+    // Regular users can never mark a tool as an official "My Tool".
+    const { category, tags } = withAutoSeo({
+      name, description, url, category: requestedCategory, tags: requestedTags
+    });
+
     const tool = await db.createTool({
       name, url, description, category, tags, logo,
       badge: 'PENDING',
@@ -629,7 +667,9 @@ app.post('/api/tools/submit', requireAuth, async (req, res) => {
       pricing: parsePricing(req.body.pricing),
       no_login: parseBool(req.body.no_login, true),
       no_watermark: parseBool(req.body.no_watermark, true),
-      open_source: parseBool(req.body.open_source, false)
+      open_source: parseBool(req.body.open_source, false),
+      is_my_tool: false,
+      source_type: 'community'
     });
     res.json({ ok: true, tool: toolCard(tool), message: 'Tool submitted for review. An admin will approve it shortly.' });
   } catch (e) {
@@ -692,6 +732,12 @@ app.post('/api/my/tools', requireAuth, async (req, res) => {
     if (!logo) {
       try { logo = (await scrapeLogoForUrl(payload.url)).logo || ''; } catch { logo = ''; }
     }
+    const auto = withAutoSeo({
+      name: payload.name, description: payload.description, url: payload.url,
+      category: payload.category, tags: payload.tags
+    });
+    payload.category = auto.category;
+    payload.tags = auto.tags;
     const tool = await db.createTool({
       ...payload,
       logo,
@@ -700,7 +746,9 @@ app.post('/api/my/tools', requireAuth, async (req, res) => {
       is_new: true,
       trending_score: 50,
       status: 'approved',
-      submitted_by: req.user.id
+      submitted_by: req.user.id,
+      is_my_tool: false,
+      source_type: 'community'
     });
     res.json({
       ok: true,
@@ -721,6 +769,9 @@ app.put('/api/my/tools/:id', requireAuth, async (req, res) => {
     const parsed = parseMyToolPayload(req.body || {}, { partial: true });
     if (parsed.error) return res.status(400).json({ error: parsed.error });
     const patch = parsed.patch;
+    // Ownership-only fields can never be changed through the creator API.
+    delete patch.is_my_tool;
+    delete patch.source_type;
     if (patch.url && patch.url.replace(/\/$/, '') !== String(existing.url || '').replace(/\/$/, '')) {
       const all = await db.listTools({});
       if (all.some(t => t.id !== existing.id && t.url.replace(/\/$/, '') === patch.url.replace(/\/$/, ''))) {
@@ -820,8 +871,11 @@ app.post('/api/reviews/:id/helpful', requireAuth, async (req, res) => {
 // Pins
 app.get('/api/pins', requireAuth, async (req, res) => {
   try {
-    const pins = await db.getUserPins(req.user.id);
-    res.json({ pins });
+    const [pins, pin_details] = await Promise.all([
+      db.getUserPins(req.user.id),
+      db.getUserPinDetails(req.user.id)
+    ]);
+    res.json({ pins, pin_details });
   } catch (e) {
     res.status(500).json({ error: 'Failed to load pins.' });
   }
@@ -831,11 +885,44 @@ app.post('/api/pins/:toolId', requireAuth, async (req, res) => {
   try {
     const tool = await db.getToolById(req.params.toolId);
     if (!tool) return res.status(404).json({ error: 'Tool not found.' });
-    const result = await db.togglePin(req.user.id, tool.id);
-    const pins = await db.getUserPins(req.user.id);
-    res.json({ ok: true, ...result, pins });
+    const folder = safeStr(req.body && req.body.folder_name, 40) || 'General';
+    const result = await db.togglePin(req.user.id, tool.id, folder);
+    const [pins, pin_details] = await Promise.all([
+      db.getUserPins(req.user.id),
+      db.getUserPinDetails(req.user.id)
+    ]);
+    res.json({ ok: true, ...result, pins, pin_details });
   } catch (e) {
     res.status(500).json({ error: 'Failed to update pin.' });
+  }
+});
+
+// Move an existing pin into a folder (Work, College, Coding, ...)
+app.put('/api/pins/:toolId/folder', requireAuth, async (req, res) => {
+  try {
+    const folder = safeStr(req.body && req.body.folder_name, 40) || 'General';
+    const result = await db.setPinFolder(req.user.id, req.params.toolId, folder);
+    if (!result.ok) return res.status(404).json({ error: 'Pin not found.' });
+    const pin_details = await db.getUserPinDetails(req.user.id);
+    res.json({ ok: true, folder_name: result.folder_name, pin_details });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to move pin.' });
+  }
+});
+
+// Report a broken / dead tool link
+app.post('/api/tools/:id/report', async (req, res) => {
+  try {
+    const tool = await db.getToolById(req.params.id);
+    if (!tool || tool.status !== 'approved') return res.status(404).json({ error: 'Tool not found.' });
+    const reason = safeStr(req.body && req.body.reason, 300) || 'Broken or dead link';
+    const auth = await getAuthUser(req);
+    await db.createBrokenReport({ tool_id: tool.id, user_id: auth ? auth.id : null, reason });
+    const updated = await db.getToolById(tool.id);
+    res.json({ ok: true, reports_count: Number(updated && updated.reports_count || 0), message: 'Thanks! We will check this link.' });
+  } catch (e) {
+    console.error('Report tool error:', e);
+    res.status(500).json({ error: 'Could not send your report.' });
   }
 });
 
@@ -974,11 +1061,12 @@ app.post('/api/admin/tools', requireAdmin, async (req, res) => {
     const name = safeStr(req.body.name, 80);
     const url = normalizeUrl(req.body.url);
     const description = safeStr(req.body.description, 800);
-    const category = safeStr(req.body.category, 40) || 'Other';
-    const tags = parseTags(req.body.tags);
+    const requestedCategory = safeStr(req.body.category, 40);
+    const requestedTags = parseTags(req.body.tags);
     const badge = safeStr(req.body.badge, 20);
     const featured = !!req.body.featured;
     const is_new = !!req.body.is_new;
+    const isMyTool = !!req.body.is_my_tool;
     const trending_score = Math.max(0, Math.min(100, Number(req.body.trending_score || 0)));
     let logo = safeStr(req.body.logo, 1000);
     if (logo) logo = normalizeUrl(logo) || '';
@@ -988,6 +1076,10 @@ app.post('/api/admin/tools', requireAdmin, async (req, res) => {
       try { logo = (await scrapeLogoForUrl(url)).logo || ''; } catch { /* ignore */ }
     }
 
+    const { category, tags } = withAutoSeo({
+      name, description, url, category: requestedCategory, tags: requestedTags
+    });
+
     const tool = await db.createTool({
       name, url, description, category, tags, logo, badge, featured, is_new, trending_score,
       status: 'approved',
@@ -995,7 +1087,9 @@ app.post('/api/admin/tools', requireAdmin, async (req, res) => {
       pricing: parsePricing(req.body.pricing),
       no_login: parseBool(req.body.no_login, true),
       no_watermark: parseBool(req.body.no_watermark, true),
-      open_source: parseBool(req.body.open_source, false)
+      open_source: parseBool(req.body.open_source, false),
+      is_my_tool: isMyTool,
+      source_type: adminSourceType(req.body, isMyTool)
     });
     res.json({ ok: true, tool });
   } catch (e) {
@@ -1028,11 +1122,30 @@ app.put('/api/admin/tools/:id', requireAdmin, async (req, res) => {
     if (req.body.no_login !== undefined) patch.no_login = parseBool(req.body.no_login, true);
     if (req.body.no_watermark !== undefined) patch.no_watermark = parseBool(req.body.no_watermark, true);
     if (req.body.open_source !== undefined) patch.open_source = parseBool(req.body.open_source, false);
+    if (req.body.is_my_tool !== undefined) patch.is_my_tool = !!req.body.is_my_tool;
+    if (req.body.source_type !== undefined) {
+      const effectiveMyTool = patch.is_my_tool !== undefined ? patch.is_my_tool : !!existing.is_my_tool;
+      patch.source_type = adminSourceType(req.body, effectiveMyTool);
+    } else if (patch.is_my_tool !== undefined) {
+      patch.source_type = patch.is_my_tool ? 'my_tool' : (existing.source_type === 'my_tool' ? 'manual' : (existing.source_type || 'manual'));
+    }
     if (req.body.logo !== undefined) {
       const logo = safeStr(req.body.logo, 1000);
       patch.logo = logo ? (normalizeUrl(logo) || '') : '';
     }
     if (req.body.slug !== undefined) patch.slug = slugify(req.body.slug);
+
+    // Auto-SEO tagger fills tags whenever the admin leaves them blank.
+    if (patch.tags !== undefined && !patch.tags.length) {
+      const auto = seo.autoGenerateSeoTags(
+        patch.name || existing.name,
+        patch.description || existing.description,
+        patch.url || existing.url,
+        ''
+      );
+      patch.tags = auto.tags;
+      if (!patch.category) patch.category = auto.category;
+    }
 
     // auto-scrape logo if explicitly requested by flag or if URL changed and logo empty
     if (req.body.autofetch_logo) {
@@ -1194,6 +1307,84 @@ app.delete('/api/admin/reviews/:id', requireAdmin, async (req, res) => {
     res.status(500).json({ error: 'Failed to delete review.' });
   }
 });
+
+/* ----------------------------- Admin: discovery, settings, reports ----------------------------- */
+
+app.get('/api/admin/settings', requireAdmin, async (req, res) => {
+  try {
+    const [enabled, publish, lastDiscover] = await Promise.all([
+      db.getSetting('auto_discover_enabled'),
+      db.getSetting('auto_discover_publish'),
+      db.getSetting('last_discover_at')
+    ]);
+    res.json({
+      settings: {
+        auto_discover_enabled: enabled === undefined ? '1' : String(enabled),
+        auto_discover_publish: publish === undefined ? '1' : String(publish),
+        last_discover_at: lastDiscover === undefined ? '0' : String(lastDiscover)
+      }
+    });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load settings.' });
+  }
+});
+
+app.post('/api/admin/settings', requireAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    if (body.auto_discover_enabled !== undefined) {
+      await db.setSetting('auto_discover_enabled', parseBool(body.auto_discover_enabled, true) ? '1' : '0');
+    }
+    if (body.auto_discover_publish !== undefined) {
+      await db.setSetting('auto_discover_publish', parseBool(body.auto_discover_publish, true) ? '1' : '0');
+    }
+    const [enabled, publish, lastDiscover] = await Promise.all([
+      db.getSetting('auto_discover_enabled'),
+      db.getSetting('auto_discover_publish'),
+      db.getSetting('last_discover_at')
+    ]);
+    res.json({
+      ok: true,
+      settings: {
+        auto_discover_enabled: enabled === undefined ? '1' : String(enabled),
+        auto_discover_publish: publish === undefined ? '1' : String(publish),
+        last_discover_at: lastDiscover === undefined ? '0' : String(lastDiscover)
+      }
+    });
+  } catch (e) {
+    console.error('Save settings error:', e);
+    res.status(500).json({ error: 'Failed to save settings.' });
+  }
+});
+
+app.post('/api/admin/discover-now', requireAdmin, async (req, res) => {
+  try {
+    const result = await discover.runTrendingDiscovery(db);
+    res.json({ ok: true, ...result });
+  } catch (e) {
+    console.error('Discover now error:', e);
+    res.status(500).json({ error: e.message || 'Trending discovery failed.' });
+  }
+});
+
+app.get('/api/admin/reports', requireAdmin, async (req, res) => {
+  try {
+    const reports = await db.listBrokenReports();
+    res.json({ reports });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load reports.' });
+  }
+});
+
+app.delete('/api/admin/reports/:id', requireAdmin, async (req, res) => {
+  try {
+    const removed = await db.deleteBrokenReport(req.params.id);
+    if (!removed) return res.status(404).json({ error: 'Report not found.' });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to delete report.' });
+  }
+});
 /* ----------------------------- SEO: sitemap + robots ----------------------------- */
 
 function getBaseUrl(req) {
@@ -1213,12 +1404,18 @@ app.get('/sitemap.xml', async (req, res) => {
     const tools = await db.listTools({ status: 'approved' });
     const staticUrls = [
       { loc: `${base}/`, changefreq: 'daily', priority: '1.0' },
+      { loc: `${base}/my-tools`, changefreq: 'daily', priority: '0.95' },
       { loc: `${base}/?sort=top`, changefreq: 'daily', priority: '0.8' },
       { loc: `${base}/?sort=new`, changefreq: 'daily', priority: '0.8' }
     ];
     const categories = [...new Set(tools.map(t => t.category).filter(Boolean))];
     for (const c of categories) {
+      staticUrls.push({ loc: `${base}/category/${encodeURIComponent(c)}`, changefreq: 'weekly', priority: '0.6' });
       staticUrls.push({ loc: `${base}/?category=${encodeURIComponent(c)}`, changefreq: 'weekly', priority: '0.6' });
+    }
+    const tags = [...new Set(tools.flatMap(t => (t.tags || [])).filter(Boolean))].slice(0, 200);
+    for (const tag of tags) {
+      staticUrls.push({ loc: `${base}/tag/${encodeURIComponent(tag)}`, changefreq: 'weekly', priority: '0.5' });
     }
     const urls = [
       ...staticUrls,
@@ -1441,6 +1638,95 @@ app.get('/api/tools/slug/:slug', async (req, res) => {
   }
 });
 
+/* ----------------------------- SSR storefront (SEO-first, hydrated by app.js) ----------------------------- */
+
+const INDEX_HTML_PATH = path.join(__dirname, 'public', 'index.html');
+
+async function getSsrTools() {
+  return (await db.listTools({ status: 'approved' })).map(toolCard);
+}
+
+async function sendSsrIndex(req, res, opts = {}) {
+  const base = getBaseUrl(req);
+  try {
+    const all = await getSsrTools();
+    const list = typeof opts.toolFilter === 'function' ? all.filter(opts.toolFilter) : all;
+    const canonicalPath = opts.canonicalPath || '/';
+    const seoOut = seo.buildSeoHeadAndSchema(list, {
+      title: opts.title,
+      description: opts.description,
+      url: base + canonicalPath,
+      canonical: base + canonicalPath,
+      origin: base,
+      keywords: opts.keywords,
+      listName: opts.listName,
+      breadcrumbs: opts.breadcrumbs
+        ? opts.breadcrumbs.map(b => ({ ...b, url: base + b.path }))
+        : [{ name: 'Home', url: base + '/' }]
+    });
+    // Crawlers get the pre-rendered tool cards inside the grid. Real browsers get
+    // the same head/schema/counts and hydrate the interactive cards themselves, so
+    // there is never an empty "0 tools" shell served to Googlebot.
+    const ua = String(req.headers['user-agent'] || '');
+    const isCrawler = /googlebot|bingbot|yandex|duckduckbot|baiduspider|slurp|facebookexternalhit|twitterbot|linkedinbot|embedly|pinterest|slackbot|discordbot|whatsapp|telegrambot|applebot|petalbot|curl|wget|python-requests|\bnode\b/i.test(ua);
+    const wantsGrid = isCrawler || String(req.query.ssr || '') === '1';
+    const toolsHtml = wantsGrid ? seo.renderSsrToolListHtml(list) : '';
+    const counts = {
+      heroToolCount: all.length.toLocaleString('en-US'),
+      resultsCount: String(list.length),
+      metricTools: all.length.toLocaleString('en-US'),
+      metricCategories: String(new Set(all.map(t => t.category)).size)
+    };
+    const html = seo.injectIndexHtml(fs.readFileSync(INDEX_HTML_PATH, 'utf8'), { seo: seoOut, toolsHtml, counts });
+    res.type('html').send(html);
+  } catch (e) {
+    console.error('SSR page error:', e);
+    res.sendFile(INDEX_HTML_PATH);
+  }
+}
+
+app.get('/', (req, res) => sendSsrIndex(req, res, {
+  title: 'UseKit — Elevate Your Web Workflow',
+  description: 'UseKit is a curated directory of the best browser-native web tools: AI, design, PDF, developer, writing and productivity apps you can launch in one click.',
+  keywords: ['web tools', 'browser tools', 'online tools', 'ai tools', 'free tools']
+}));
+
+app.get('/my-tools', (req, res) => sendSsrIndex(req, res, {
+  title: 'My Tools (Built by Us) — Official UseKit Tools',
+  description: 'Official browser tools and websites built by the UseKit team. Launch every My Tool instantly, free in your browser.',
+  toolFilter: t => t.is_my_tool,
+  listName: 'Official tools built by UseKit',
+  canonicalPath: '/my-tools',
+  keywords: ['my tools', 'official tools', 'usekit tools', 'built by usekit'],
+  breadcrumbs: [{ name: 'Home', path: '/' }, { name: 'My Tools', path: '/my-tools' }]
+}));
+
+app.get('/tag/:tag', (req, res) => {
+  const tag = String(req.params.tag || '').slice(0, 40);
+  return sendSsrIndex(req, res, {
+    title: `#${tag} Tools — UseKit`,
+    description: `Browser tools tagged #${tag}. Free, hand-reviewed web apps you can launch instantly on UseKit.`,
+    toolFilter: t => (t.tags || []).some(x => String(x).toLowerCase() === tag.toLowerCase()),
+    listName: `Tools tagged ${tag}`,
+    canonicalPath: `/tag/${encodeURIComponent(tag)}`,
+    keywords: [tag, `${tag} tools`, 'web tools'],
+    breadcrumbs: [{ name: 'Home', path: '/' }, { name: `#${tag}`, path: `/tag/${encodeURIComponent(tag)}` }]
+  });
+});
+
+app.get('/category/:cat', (req, res) => {
+  const cat = String(req.params.cat || '').slice(0, 40);
+  return sendSsrIndex(req, res, {
+    title: `${cat} Tools — UseKit`,
+    description: `The best ${cat} browser tools and web apps, curated and free to launch on UseKit.`,
+    toolFilter: t => String(t.category || '').toLowerCase() === cat.toLowerCase(),
+    listName: `${cat} tools`,
+    canonicalPath: `/category/${encodeURIComponent(cat)}`,
+    keywords: [cat, `${cat} tools`, 'web tools'],
+    breadcrumbs: [{ name: 'Home', path: '/' }, { name: cat, path: `/category/${encodeURIComponent(cat)}` }]
+  });
+});
+
 /* ----------------------------- Static + fallback ----------------------------- */
 
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -1474,6 +1760,31 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+/* ----------------------------- Trending discovery scheduler ----------------------------- */
+
+async function runDiscoveryIfDue() {
+  try {
+    const enabled = await db.getSetting('auto_discover_enabled');
+    if (String(enabled === undefined ? '1' : enabled) === '0') return;
+    const last = Number(await db.getSetting('last_discover_at') || 0);
+    if (last && Date.now() - last < 12 * 60 * 60 * 1000) return;
+    console.log('[discover] Trending radar due - discovering new browser tools...');
+    const result = await discover.runTrendingDiscovery(db);
+    console.log(`[discover] Radar added ${result.addedCount} tool(s) after checking ${result.checkedCount} candidate(s).`);
+  } catch (e) {
+    console.warn('[discover] Scheduled run skipped:', e.message);
+  }
+}
+
+function startDiscoveryScheduler() {
+  // First check after 5 minutes (keeps boot instant), then every 30 minutes.
+  // The 12-hour freshness window is enforced inside runDiscoveryIfDue.
+  const boot = setTimeout(runDiscoveryIfDue, 5 * 60 * 1000);
+  if (boot.unref) boot.unref();
+  const interval = setInterval(runDiscoveryIfDue, 30 * 60 * 1000);
+  if (interval.unref) interval.unref();
+}
+
 /* ----------------------------- Start ----------------------------- */
 
 function validateProductionConfig() {
@@ -1499,9 +1810,16 @@ async function start() {
   await db.init();
   await seedAdminUser();
   await seedToolsIfNeeded();
+  // Defaults for the trending radar toggles (admin can change them later).
+  for (const [key, value] of [['auto_discover_enabled', '1'], ['auto_discover_publish', '1']]) {
+    try {
+      if (await db.getSetting(key) === undefined) await db.setSetting(key, value);
+    } catch { /* settings are best-effort */ }
+  }
   app.listen(PORT, () => {
     console.log(`[server] UseKit running on http://localhost:${PORT} (db: ${db.mode})`);
     startHealthChecker();
+    startDiscoveryScheduler();
   });
 }
 
