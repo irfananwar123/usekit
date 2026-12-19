@@ -29,6 +29,9 @@
     paletteQuery: '',
     toolkitUser: null,
     toolkitTools: [],
+    toolkitOwned: [],
+    myTools: [],
+    editingMyToolId: null,
     requestedQueries: new Set(),
     deferredInstallPrompt: null
   };
@@ -374,7 +377,10 @@
       ? `<a class="admin-link-pill" href="/admin">Admin</a>`
       : '';
     const shareToolkit = state.user.username
-      ? `<button class="btn btn-ghost btn-small share-kit-btn" id="btnShareKit" type="button" title="Copy your public toolkit link">Share My Toolkit</button>`
+      ? `<button class="btn btn-ghost btn-small share-kit-btn" id="btnShareKit" type="button" title="Copy your public toolkit link">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L11 5.93M14 10a5 5 0 0 0-7.07 0L4.8 12.12a5 5 0 0 0 7.07 7.07L13 18.07" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <span class="share-kit-label">Share My Toolkit</span>
+        </button>`
       : '';
     slot.innerHTML = `
       ${adminLink}
@@ -400,6 +406,229 @@
     } catch {
       window.prompt('Copy your public toolkit link:', url);
     }
+  }
+
+  // ----------------------------- My Tools / creator studio -----------------------------
+  function myToolStatus(tool) {
+    return tool.status === 'approved'
+      ? '<span class="status-pill status-approved">Published</span>'
+      : '<span class="status-pill status-pending">In review</span>';
+  }
+
+  function myToolRowHtml(tool) {
+    const domain = domainFromUrl(tool.url);
+    const publicPage = tool.status === 'approved' ? toolPageUrl(tool) : '';
+    return `
+      <article class="my-tool-item" data-my-tool-id="${escapeHtml(tool.id)}">
+        <div class="my-tool-main">
+          ${iconMarkup(tool, 'tool-icon my-tool-icon')}
+          <div class="my-tool-copy">
+            <div class="my-tool-name-line">
+              <span class="my-tool-name">${escapeHtml(tool.name)}</span>
+              ${myToolStatus(tool)}
+            </div>
+            <div class="my-tool-meta">${escapeHtml(tool.category || 'Other')}${domain ? ` · ${escapeHtml(domain)}` : ''}</div>
+            <p class="my-tool-desc">${escapeHtml(tool.description || '')}</p>
+          </div>
+        </div>
+        <div class="my-tool-actions">
+          <a class="btn-xs btn-xs-primary" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer">Visit</a>
+          ${publicPage ? `<a class="btn-xs btn-xs-ghost" href="${escapeHtml(publicPage)}" target="_blank" rel="noopener noreferrer">Tool page</a>` : ''}
+          <button class="btn-xs btn-xs-ghost" type="button" data-edit-my="${escapeHtml(tool.id)}">Edit</button>
+          <button class="btn-xs btn-xs-danger" type="button" data-delete-my="${escapeHtml(tool.id)}">Delete</button>
+        </div>
+      </article>
+    `;
+  }
+
+  function renderMyTools() {
+    const gate = $('myToolsGate');
+    const app = $('myToolsApp');
+    const signedIn = !!state.user;
+    if (gate) gate.hidden = signedIn;
+    if (app) app.hidden = !signedIn;
+
+    const publicLink = $('myToolsPublicLink');
+    const shareBtn = $('myToolsShareBtn');
+    const hasUsername = !!(state.user && state.user.username);
+    if (publicLink) {
+      publicLink.hidden = !(signedIn && hasUsername);
+      if (signedIn && hasUsername) publicLink.href = `${window.location.origin}/u/${encodeURIComponent(state.user.username)}`;
+    }
+    if (shareBtn) shareBtn.hidden = !(signedIn && hasUsername);
+
+    const count = $('myToolsCount');
+    const list = $('myToolsList');
+    if (count) count.textContent = String(state.myTools.length);
+    if (!signedIn || !list) return;
+    if (!state.myTools.length) {
+      list.innerHTML = `
+        <div class="my-tools-empty">
+          <div class="my-tools-empty-icon" aria-hidden="true">+</div>
+          <h4>No tools published yet</h4>
+          <p>Use the form to publish your first tool or website. It will appear here, in the directory, and on your public creator page.</p>
+        </div>
+      `;
+      return;
+    }
+    list.innerHTML = state.myTools.map(myToolRowHtml).join('');
+    attachLogoFallbacks(list);
+    qsa('[data-edit-my]', list).forEach(btn => btn.addEventListener('click', () => startEditMyTool(btn.dataset.editMy)));
+    qsa('[data-delete-my]', list).forEach(btn => btn.addEventListener('click', () => deleteMyTool(btn.dataset.deleteMy)));
+  }
+
+  async function loadMyTools() {
+    if (!state.user) {
+      state.myTools = [];
+      state.editingMyToolId = null;
+      resetMyToolForm();
+      renderMyTools();
+      return;
+    }
+    try {
+      const data = await api('/api/my/tools', { method: 'GET', headers: {} });
+      state.myTools = (data.tools || []).map(normalizeTool);
+    } catch (err) {
+      console.error('Failed to load my tools:', err);
+      state.myTools = [];
+    }
+    renderMyTools();
+  }
+
+  function resetMyToolForm() {
+    state.editingMyToolId = null;
+    const form = $('myToolForm');
+    if (form) {
+      form.reset();
+      const pricing = form.elements.namedItem('pricing');
+      if (pricing) pricing.value = 'free';
+      const noLogin = form.elements.namedItem('no_login');
+      const noWatermark = form.elements.namedItem('no_watermark');
+      const openSource = form.elements.namedItem('open_source');
+      if (noLogin) noLogin.checked = true;
+      if (noWatermark) noWatermark.checked = true;
+      if (openSource) openSource.checked = false;
+    }
+    const title = $('myToolFormTitle');
+    if (title) title.textContent = 'Publish a tool or website';
+    const submit = $('myToolSubmitBtn');
+    if (submit) submit.textContent = 'Publish tool';
+    const cancel = $('myToolCancelEdit');
+    if (cancel) cancel.hidden = true;
+    setFeedback($('myToolFeedback'), '');
+  }
+
+  function startEditMyTool(id) {
+    const tool = state.myTools.find(t => t.id === id);
+    const form = $('myToolForm');
+    if (!tool || !form) return;
+    state.editingMyToolId = id;
+    const set = (name, value) => {
+      const el = form.elements.namedItem(name);
+      if (el) el.value = value == null ? '' : value;
+    };
+    set('name', tool.name);
+    set('url', tool.url);
+    set('category', tool.category);
+    set('tags', (tool.tags || []).join(', '));
+    set('pricing', tool.pricing || 'free');
+    set('description', tool.description);
+    const noLogin = form.elements.namedItem('no_login');
+    const noWatermark = form.elements.namedItem('no_watermark');
+    const openSource = form.elements.namedItem('open_source');
+    if (noLogin) noLogin.checked = !!tool.no_login;
+    if (noWatermark) noWatermark.checked = !!tool.no_watermark;
+    if (openSource) openSource.checked = !!tool.open_source;
+    const title = $('myToolFormTitle');
+    if (title) title.textContent = `Edit ${tool.name}`;
+    const submit = $('myToolSubmitBtn');
+    if (submit) submit.textContent = 'Save changes';
+    const cancel = $('myToolCancelEdit');
+    if (cancel) cancel.hidden = false;
+    setFeedback($('myToolFeedback'), '');
+    const section = $('my-tools');
+    if (section && section.scrollIntoView) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function handleMyToolSubmit(e) {
+    e.preventDefault();
+    if (!state.user) {
+      setFeedback($('myToolFeedback'), 'Please sign in to publish your own tools.', 'error');
+      openAuthModal('login');
+      return;
+    }
+    const form = e.currentTarget;
+    const feedback = $('myToolFeedback');
+    const field = (name) => form.elements.namedItem(name);
+    const checked = (name, fallback) => {
+      const el = field(name);
+      return el ? !!el.checked : fallback;
+    };
+    const payload = {
+      name: String(field('name') ? field('name').value : '').trim(),
+      url: String(field('url') ? field('url').value : '').trim(),
+      category: field('category') ? field('category').value : 'Other',
+      tags: String(field('tags') ? field('tags').value : '').trim(),
+      description: String(field('description') ? field('description').value : '').trim(),
+      pricing: field('pricing') ? field('pricing').value : 'free',
+      no_login: checked('no_login', true),
+      no_watermark: checked('no_watermark', true),
+      open_source: checked('open_source', false)
+    };
+    if (!payload.name || !payload.url || payload.description.length < 10) {
+      setFeedback(feedback, 'Add a name, a valid URL, and a description of at least 10 characters.', 'error');
+      return;
+    }
+    const btn = $('myToolSubmitBtn');
+    const editingId = state.editingMyToolId;
+    btn.disabled = true;
+    btn.textContent = editingId ? 'Saving...' : 'Publishing...';
+    setFeedback(feedback, '');
+    try {
+      const data = editingId
+        ? await api(`/api/my/tools/${encodeURIComponent(editingId)}`, { method: 'PUT', body: payload })
+        : await api('/api/my/tools', { method: 'POST', body: payload });
+      resetMyToolForm();
+      setFeedback(feedback, data.message || (editingId ? 'Changes saved.' : 'Published.'), 'success');
+      showToast(data.message || (editingId ? 'Changes saved.' : 'Published to UseKit.'), 'success');
+      await loadMyTools();
+      await loadTools();
+    } catch (err) {
+      setFeedback(feedback, err.message || 'Could not save your tool.', 'error');
+    } finally {
+      if (document.body.contains(btn)) {
+        btn.disabled = false;
+        btn.textContent = state.editingMyToolId ? 'Save changes' : 'Publish tool';
+      }
+    }
+  }
+
+  async function deleteMyTool(id) {
+    const tool = state.myTools.find(t => t.id === id);
+    if (!tool) return;
+    if (!confirm(`Delete "${tool.name}"? It will be removed from the directory and your public page.`)) return;
+    try {
+      await api(`/api/my/tools/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      showToast('Tool removed.', 'success');
+      if (state.editingMyToolId === id) resetMyToolForm();
+      await loadMyTools();
+      await loadTools();
+    } catch (err) {
+      showToast(err.message || 'Could not delete your tool.', 'error');
+    }
+  }
+
+  function bindMyTools() {
+    if ($('myToolsSignInBtn')) $('myToolsSignInBtn').addEventListener('click', () => openAuthModal('login'));
+    if ($('myToolsJoinBtn')) $('myToolsJoinBtn').addEventListener('click', () => openAuthModal('register'));
+    if ($('myToolForm')) $('myToolForm').addEventListener('submit', handleMyToolSubmit);
+    if ($('myToolCancelEdit')) $('myToolCancelEdit').addEventListener('click', resetMyToolForm);
+    if ($('myToolsShareBtn')) $('myToolsShareBtn').addEventListener('click', shareMyToolkit);
+    if ($('footerMyTools')) $('footerMyTools').addEventListener('click', () => {
+      const section = $('my-tools');
+      if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    renderMyTools();
   }
 
   function syncBodyLock() {
@@ -447,6 +676,7 @@
       state.user = data.user;
       renderAuthSlot();
       await syncPinsFromServer(true);
+      await loadMyTools();
       closeAuthModal();
       showToast(`Welcome back, ${state.user.name.split(' ')[0]}!`, 'success');
       renderTools();
@@ -476,6 +706,7 @@
       await migrateGuestPins();
       renderAuthSlot();
       await syncPinsFromServer(true);
+      await loadMyTools();
       closeAuthModal();
       showToast(`Welcome to UseKit, ${state.user.name.split(' ')[0]}!`, 'success');
       renderTools();
@@ -494,6 +725,7 @@
     state.user = null;
     loadGuestPins();
     renderAuthSlot();
+    await loadMyTools();
     renderTools();
     renderTopApps();
     showToast('Signed out.');
@@ -586,6 +818,7 @@
       uptime_ms: Number(t.uptime_ms || 0),
       uptime_checked_at: Number(t.uptime_checked_at || 0),
       submitted_by: t.submitted_by || null,
+      status: t.status || 'approved',
       created_at: t.created_at || null,
       _realReviews: null
     };
@@ -1034,13 +1267,7 @@
               <div class="tool-category">${escapeHtml(tool.category)}</div>
             </div>
           </div>
-          <div class="card-badges">
-            ${badge}
-            <button class="compare-toggle ${comparing ? 'active' : ''}" data-compare-id="${escapeHtml(tool.id)}" aria-label="${comparing ? 'Remove from compare' : 'Add to compare'} ${escapeHtml(tool.name)}" aria-pressed="${comparing ? 'true' : 'false'}" title="Compare tool (up to 3)">⇄</button>
-            <button class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-id="${escapeHtml(tool.id)}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(tool.name)}" aria-pressed="${pinned ? 'true' : 'false'}" title="${pinned ? 'Unpin' : 'Pin'}">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
-            </button>
-          </div>
+          <div class="card-badges">${badge}</div>
         </div>
         <p class="tool-desc">${escapeHtml(tool.description)}</p>
         <div class="tool-tags">${tags}</div>
@@ -1058,6 +1285,10 @@
           </div>
           <div class="card-actions">
             <button class="preview-mini-btn" data-preview-id="${escapeHtml(tool.id)}" type="button" title="Quick Preview">Quick Preview</button>
+            <button class="compare-toggle ${comparing ? 'active' : ''}" data-compare-id="${escapeHtml(tool.id)}" aria-label="${comparing ? 'Remove from compare' : 'Add to compare'} ${escapeHtml(tool.name)}" aria-pressed="${comparing ? 'true' : 'false'}" title="Compare tool (up to 3)">⇄</button>
+            <button class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-id="${escapeHtml(tool.id)}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(tool.name)}" aria-pressed="${pinned ? 'true' : 'false'}" title="${pinned ? 'Unpin' : 'Pin'}">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
+            </button>
             <button class="btn-open" data-open-tool="${escapeHtml(tool.id)}">Open <span aria-hidden="true">↗</span></button>
           </div>
         </div>
@@ -1530,6 +1761,7 @@
       form.reset();
       setFeedback(feedback, data.message || 'Tool submitted for review. Thank you!', 'success');
       showToast('Tool submitted for admin review.', 'success');
+      await loadMyTools();
     } catch (err) {
       setFeedback(feedback, err.message || 'Could not submit tool.', 'error');
     } finally {
@@ -1871,6 +2103,19 @@
       },
       {
         type: 'action',
+        id: 'cmd-my-tools',
+        label: 'Open My Tools',
+        sub: 'Publish and manage tools or websites you created',
+        glyph: '+',
+        keywords: 'my tools creator publish website portfolio',
+        run: () => {
+          closePalette();
+          scrollToSection('my-tools');
+          if (!state.user) showToast('Sign in to publish your own tools and websites.');
+        }
+      },
+      {
+        type: 'action',
         id: 'cmd-compare',
         label: 'Compare Selected Tools',
         sub: 'Open the side-by-side comparison matrix',
@@ -2050,13 +2295,15 @@
       const data = await api(`/api/u/${encodeURIComponent(username)}`, { method: 'GET', headers: {}, credentials: 'omit' });
       state.toolkitUser = data.user || null;
       state.toolkitTools = (data.tools || []).map(normalizeTool);
-      for (const t of state.toolkitTools) {
+      state.toolkitOwned = (data.owned_tools || []).map(normalizeTool);
+      for (const t of [...state.toolkitTools, ...state.toolkitOwned]) {
         if (!state.tools.some(x => x.id === t.id)) state.tools.push(t);
       }
-      if (state.toolkitUser) document.title = `${state.toolkitUser.name}'s Toolkit — UseKit`;
+      if (state.toolkitUser) document.title = `${state.toolkitUser.name}'s Toolkit - UseKit`;
     } catch (err) {
       state.toolkitUser = null;
       state.toolkitTools = [];
+      state.toolkitOwned = [];
     }
     renderToolkit();
   }
@@ -2068,6 +2315,12 @@
     const sub = $('toolkitSub');
     const chip = $('toolkitCountChip');
     const grid = $('toolkitGrid');
+    const ownedBlock = $('toolkitOwnedBlock');
+    const ownedGrid = $('toolkitOwnedGrid');
+    const ownedTitle = $('toolkitOwnedTitle');
+    const ownedChip = $('toolkitOwnedChip');
+    const pinnedBlock = $('toolkitPinnedBlock');
+    const pinnedChip = $('toolkitPinnedChip');
     const empty = $('toolkitEmpty');
     const emptyTitle = $('toolkitEmptyTitle');
     const emptyText = $('toolkitEmptyText');
@@ -2076,6 +2329,9 @@
       if (sub) sub.textContent = 'This public toolkit link may have changed or the user has not set a username yet.';
       if (chip) chip.textContent = '0 tools';
       if (grid) grid.innerHTML = '';
+      if (ownedGrid) ownedGrid.innerHTML = '';
+      if (ownedBlock) ownedBlock.hidden = true;
+      if (pinnedBlock) pinnedBlock.hidden = true;
       if (empty) empty.hidden = false;
       if (emptyTitle) emptyTitle.textContent = 'Toolkit not found';
       if (emptyText) emptyText.textContent = 'Try exploring the full UseKit directory instead.';
@@ -2083,14 +2339,40 @@
     }
     const user = state.toolkitUser;
     const tools = state.toolkitTools || [];
+    const owned = state.toolkitOwned || [];
     if (title) title.textContent = `${user.name}'s Public Toolkit`;
-    if (sub) sub.textContent = `@${user.username} · pinned tools curated on UseKit`;
-    if (chip) chip.textContent = `${tools.length} tool${tools.length === 1 ? '' : 's'}`;
+    if (sub) sub.textContent = `@${user.username} · creator tools, websites, and pinned picks on UseKit`;
+    if (chip) {
+      const total = new Set([...tools, ...owned].map(t => t.id)).size;
+      chip.textContent = `${total} item${total === 1 ? '' : 's'}`;
+    }
+    if (ownedBlock && ownedGrid) {
+      if (owned.length) {
+        ownedBlock.hidden = false;
+        if (ownedTitle) ownedTitle.textContent = `Made by ${user.name}`;
+        if (ownedChip) ownedChip.textContent = `${owned.length} item${owned.length === 1 ? '' : 's'}`;
+        ownedGrid.innerHTML = owned.map(tool => toolCardHtml(tool)).join('');
+        attachLogoFallbacks(ownedGrid);
+        bindToolCards(ownedGrid);
+        bindPinButtons(ownedGrid);
+        bindCompareButtons(ownedGrid);
+        bindPreviewButtons(ownedGrid);
+      } else {
+        ownedBlock.hidden = true;
+        ownedGrid.innerHTML = '';
+      }
+    }
+    if (pinnedBlock) pinnedBlock.hidden = false;
+    if (pinnedChip) pinnedChip.textContent = `${tools.length} tool${tools.length === 1 ? '' : 's'}`;
     if (!grid) return;
     if (!tools.length) {
       grid.innerHTML = '';
+      if (owned.length) {
+        if (empty) empty.hidden = true;
+        return;
+      }
       if (empty) empty.hidden = false;
-      if (emptyTitle) emptyTitle.textContent = `${user.name} has not pinned any tools yet`;
+      if (emptyTitle) emptyTitle.textContent = `${user.name} has not published or pinned any tools yet`;
       if (emptyText) emptyText.textContent = 'Check back soon, or explore the full directory to build your own toolkit.';
       return;
     }
@@ -2188,7 +2470,7 @@
       });
     });
 
-    const sections = ['home', 'top-apps', 'directory', 'submit', 'faq'];
+    const sections = ['home', 'top-apps', 'directory', 'my-tools', 'submit', 'faq'];
     if ('IntersectionObserver' in window) {
       const observer = new IntersectionObserver((entries) => {
         entries.forEach(entry => {
@@ -2373,6 +2655,7 @@
     initControls();
     initModals();
     initSubmitForm();
+    bindMyTools();
     initPWA();
     loadRecent();
 
@@ -2386,6 +2669,7 @@
     loadUrlState();
     loadGuestPins();
     await loadMe();
+    await loadMyTools();
 
     const stacksPromise = loadStacks();
     try {

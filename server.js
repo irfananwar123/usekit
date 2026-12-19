@@ -560,6 +560,7 @@ function toolCard(t) {
     uptime_ms: Number(t.uptime_ms || 0),
     uptime_checked_at: Number(t.uptime_checked_at || 0),
     submitted_by: t.submitted_by || null,
+    status: t.status || 'approved',
     created_at: t.created_at
   };
 }
@@ -636,6 +637,118 @@ app.post('/api/tools/submit', requireAuth, async (req, res) => {
     res.status(500).json({ error: 'Could not submit tool.' });
   }
 });
+// My Tools & websites (creator publishing)
+app.get('/api/my/tools', requireAuth, async (req, res) => {
+  try {
+    const tools = await db.listToolsBySubmitter(req.user.id);
+    res.json({ tools: tools.map(toolCard) });
+  } catch (e) {
+    console.error('List my tools error:', e);
+    res.status(500).json({ error: 'Could not load your tools.' });
+  }
+});
+
+function parseMyToolPayload(body, { partial = false } = {}) {
+  const out = {};
+  const has = (key) => body[key] !== undefined;
+  if (!partial || has('name')) {
+    const name = safeStr(body.name, 80);
+    if (name.length < 2) return { error: 'Tool or website name must be at least 2 characters.' };
+    out.name = name;
+  }
+  if (!partial || has('url')) {
+    const url = normalizeUrl(body.url);
+    if (!url) return { error: 'A valid website URL is required (starting with https://).' };
+    out.url = url;
+  }
+  if (!partial || has('description')) {
+    const description = safeStr(body.description, 800);
+    if (description.length < 10) return { error: 'Please provide a short description (at least 10 characters).' };
+    out.description = description;
+  }
+  if (has('category')) out.category = safeStr(body.category, 40) || 'Other';
+  if (has('tags')) out.tags = parseTags(body.tags);
+  if (has('pricing')) out.pricing = parsePricing(body.pricing);
+  if (has('no_login')) out.no_login = parseBool(body.no_login, true);
+  if (has('no_watermark')) out.no_watermark = parseBool(body.no_watermark, true);
+  if (has('open_source')) out.open_source = parseBool(body.open_source, false);
+  if (has('logo')) {
+    const logo = safeStr(body.logo, 1000);
+    out.logo = logo ? (normalizeUrl(logo) || '') : '';
+  }
+  return { patch: out };
+}
+
+app.post('/api/my/tools', requireAuth, async (req, res) => {
+  try {
+    const parsed = parseMyToolPayload(req.body || {});
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const payload = parsed.patch;
+    const all = await db.listTools({});
+    if (all.some(t => t.url.replace(/\/$/, '') === payload.url.replace(/\/$/, ''))) {
+      return res.status(409).json({ error: 'A tool or website with this URL is already published.' });
+    }
+    let logo = payload.logo || '';
+    if (!logo) {
+      try { logo = (await scrapeLogoForUrl(payload.url)).logo || ''; } catch { logo = ''; }
+    }
+    const tool = await db.createTool({
+      ...payload,
+      logo,
+      badge: '',
+      featured: false,
+      is_new: true,
+      trending_score: 50,
+      status: 'approved',
+      submitted_by: req.user.id
+    });
+    res.json({
+      ok: true,
+      tool: toolCard(tool),
+      message: 'Published! Your tool or website is live in the directory and on your public page.'
+    });
+  } catch (e) {
+    console.error('Create my tool error:', e);
+    res.status(500).json({ error: 'Could not publish your tool.' });
+  }
+});
+
+app.put('/api/my/tools/:id', requireAuth, async (req, res) => {
+  try {
+    const existing = await db.getToolById(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Tool not found.' });
+    if (existing.submitted_by !== req.user.id) return res.status(403).json({ error: 'You can only edit tools you created.' });
+    const parsed = parseMyToolPayload(req.body || {}, { partial: true });
+    if (parsed.error) return res.status(400).json({ error: parsed.error });
+    const patch = parsed.patch;
+    if (patch.url && patch.url.replace(/\/$/, '') !== String(existing.url || '').replace(/\/$/, '')) {
+      const all = await db.listTools({});
+      if (all.some(t => t.id !== existing.id && t.url.replace(/\/$/, '') === patch.url.replace(/\/$/, ''))) {
+        return res.status(409).json({ error: 'A tool or website with this URL is already published.' });
+      }
+    }
+    const updated = await db.updateTool(existing.id, patch);
+    if (!updated) return res.status(404).json({ error: 'Tool not found.' });
+    res.json({ ok: true, tool: toolCard(updated), message: 'Changes saved.' });
+  } catch (e) {
+    console.error('Update my tool error:', e);
+    res.status(500).json({ error: 'Could not update your tool.' });
+  }
+});
+
+app.delete('/api/my/tools/:id', requireAuth, async (req, res) => {
+  try {
+    const existing = await db.getToolById(req.params.id);
+    if (!existing) return res.status(404).json({ error: 'Tool not found.' });
+    if (existing.submitted_by !== req.user.id) return res.status(403).json({ error: 'You can only delete tools you created.' });
+    await db.deleteTool(existing.id);
+    res.json({ ok: true, message: 'Removed from your tools.' });
+  } catch (e) {
+    console.error('Delete my tool error:', e);
+    res.status(500).json({ error: 'Could not delete your tool.' });
+  }
+});
+
 // Reviews
 app.get('/api/tools/:id/reviews', async (req, res) => {
   try {
@@ -780,15 +893,24 @@ app.get('/api/u/:username', async (req, res) => {
   try {
     const user = await db.getUserByUsername(req.params.username);
     if (!user) return res.status(404).json({ error: 'Toolkit not found.' });
-    const [pinIds, tools] = await Promise.all([
+    const [pinIds, tools, ownedTools] = await Promise.all([
       db.getUserPins(user.id),
-      db.listTools({ status: 'approved' })
+      db.listTools({ status: 'approved' }),
+      db.listToolsBySubmitter(user.id)
     ]);
     const byId = new Map(tools.map(t => [t.id, toolCard(t)]));
     const pinnedTools = pinIds.map(id => byId.get(id)).filter(Boolean);
+    const owned = ownedTools.filter(t => t.status === 'approved').map(toolCard);
     res.json({
-      user: { name: user.name, username: user.username, created_at: user.created_at },
-      tools: pinnedTools
+      user: {
+        name: user.name,
+        username: user.username,
+        created_at: user.created_at,
+        owned_count: owned.length,
+        pinned_count: pinnedTools.length
+      },
+      tools: pinnedTools,
+      owned_tools: owned
     });
   } catch (e) {
     console.error('Public toolkit error:', e);

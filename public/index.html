@@ -51,6 +51,7 @@
       <nav class="nav-links" id="mainNav">
         <a href="#top-apps" class="nav-link" data-scroll="top-apps">Top Apps</a>
         <a href="#directory" class="nav-link active" data-scroll="directory">Directory</a>
+        <a href="#my-tools" class="nav-link" data-scroll="my-tools">My Tools</a>
         <a href="#stacks" class="nav-link" data-scroll="stacks">Stacks</a>
         <a href="#submit" class="nav-link" data-scroll="submit">Submit Tool</a>
         <a href="#faq" class="nav-link" data-scroll="faq">FAQ</a>
@@ -89,7 +90,26 @@
             <a class="btn btn-soft btn-small" href="/">Explore all tools</a>
           </div>
         </div>
-        <div class="tools-grid" id="toolkitGrid"></div>
+        <div class="toolkit-block" id="toolkitOwnedBlock" hidden>
+          <div class="toolkit-block-head">
+            <div>
+              <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Made by this creator</p>
+              <h2 class="toolkit-block-title" id="toolkitOwnedTitle">Tools &amp; websites</h2>
+            </div>
+            <span class="meta-chip" id="toolkitOwnedChip">0</span>
+          </div>
+          <div class="tools-grid" id="toolkitOwnedGrid"></div>
+        </div>
+        <div class="toolkit-block" id="toolkitPinnedBlock">
+          <div class="toolkit-block-head" id="toolkitPinnedHead">
+            <div>
+              <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Pinned picks</p>
+              <h2 class="toolkit-block-title" id="toolkitPinnedTitle">Pinned toolkit</h2>
+            </div>
+            <span class="meta-chip" id="toolkitPinnedChip">0</span>
+          </div>
+          <div class="tools-grid" id="toolkitGrid"></div>
+        </div>
         <div class="empty-state" id="toolkitEmpty" hidden>
           <div class="empty-icon" aria-hidden="true">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
@@ -234,6 +254,7 @@
           </div>
           <div class="directory-head-meta">
             <span class="meta-chip"><span class="meta-dot"></span><span id="resultsCount">0</span> tools</span>
+            <a class="btn btn-soft btn-small directory-my-tools-btn" href="#my-tools" data-scroll="my-tools">My Tools</a>
           </div>
         </div>
 
@@ -320,6 +341,96 @@
 
         <div class="load-more-wrap" id="loadMoreWrap">
           <button class="btn btn-soft" id="btnLoadMore">Show more apps</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- MY TOOLS / CREATOR STUDIO -->
+    <section class="section my-tools-section" id="my-tools">
+      <div class="container">
+        <div class="section-head section-head-row">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Creator studio</p>
+            <h2 class="section-title">My Tools &amp; <span class="accent-word">Websites</span></h2>
+            <p class="section-sub">Publish tools and websites you made yourself. They go live in the directory and on your own public creator page.</p>
+          </div>
+          <div class="section-head-actions my-tools-head-actions">
+            <a class="btn btn-soft btn-small" id="myToolsPublicLink" href="#" target="_blank" rel="noopener" hidden>View my public page</a>
+            <button class="btn btn-white btn-small" id="myToolsShareBtn" type="button" hidden>Share My Toolkit</button>
+          </div>
+        </div>
+
+        <div class="my-tools-gate" id="myToolsGate">
+          <div class="my-tools-gate-icon" aria-hidden="true">+</div>
+          <h3>Sign in to publish your own tools</h3>
+          <p>Create a free account to add your tools and websites, edit them anytime, and share one public page with everyone.</p>
+          <div class="my-tools-gate-actions">
+            <button class="btn btn-dark" id="myToolsSignInBtn" type="button">Log in</button>
+            <button class="btn btn-soft" id="myToolsJoinBtn" type="button">Create account</button>
+          </div>
+        </div>
+
+        <div class="my-tools-app" id="myToolsApp" hidden>
+          <div class="my-tools-layout">
+            <section class="panel my-tool-publish-panel">
+              <div class="panel-head">
+                <div>
+                  <h3 class="panel-title-lg" id="myToolFormTitle">Publish a tool or website</h3>
+                  <p class="panel-sub">Share something you made. It appears in the directory and on your public creator page right away.</p>
+                </div>
+              </div>
+              <form id="myToolForm" class="admin-form" novalidate>
+                <div class="admin-form-grid">
+                  <label class="field"><span class="field-label">Name *</span><input class="input" name="name" required maxlength="80" placeholder="e.g. My Side Project" /></label>
+                  <label class="field"><span class="field-label">Website URL *</span><input class="input" name="url" type="url" required placeholder="https://..." /></label>
+                </div>
+                <div class="admin-form-grid">
+                  <label class="field"><span class="field-label">Category</span>
+                    <select class="input" name="category">
+                      <option>AI</option><option>Design</option><option>Productivity</option><option>Development</option><option>Images</option><option>Video</option><option>Writing</option><option>Marketing</option><option>Security</option><option>Utilities</option><option>Other</option>
+                    </select>
+                  </label>
+                  <label class="field"><span class="field-label">Tags (comma separated)</span><input class="input" name="tags" placeholder="my-tool, website, design" /></label>
+                </div>
+                <div class="admin-form-grid">
+                  <label class="field"><span class="field-label">Pricing</span>
+                    <select class="input" name="pricing">
+                      <option value="free">Free</option>
+                      <option value="freemium">Freemium</option>
+                      <option value="paid">Paid</option>
+                    </select>
+                  </label>
+                  <div class="field"><span class="field-label">Honest details</span>
+                    <div class="trust-checks">
+                      <label class="check"><input type="checkbox" name="no_login" checked /> No login required</label>
+                      <label class="check"><input type="checkbox" name="no_watermark" checked /> No watermark</label>
+                      <label class="check"><input type="checkbox" name="open_source" /> Open source</label>
+                    </div>
+                  </div>
+                </div>
+                <label class="field"><span class="field-label">Short description *</span><textarea class="input textarea" name="description" rows="3" required maxlength="500" placeholder="What is it and what does it do?"></textarea></label>
+                <div class="form-feedback" id="myToolFeedback" aria-live="polite"></div>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-dark" id="myToolSubmitBtn">Publish tool</button>
+                  <button type="button" class="btn btn-ghost" id="myToolCancelEdit" hidden>Cancel edit</button>
+                  <span class="form-note">Goes live immediately - admin can still moderate.</span>
+                </div>
+              </form>
+            </section>
+
+            <section class="panel my-tools-list-panel">
+              <div class="panel-head">
+                <div>
+                  <h3 class="panel-title-lg">Your tools &amp; websites</h3>
+                  <p class="panel-sub" id="myToolsListSub">Everything you created on UseKit.</p>
+                </div>
+                <span class="meta-chip"><span class="meta-dot"></span><span id="myToolsCount">0</span> items</span>
+              </div>
+              <div class="my-tools-list" id="myToolsList">
+                <div class="my-tools-loading muted">Loading your tools...</div>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
     </section>
@@ -511,6 +622,7 @@
           <h4>Account</h4>
           <button class="footer-link-btn" id="footerSignIn">Log in</button>
           <button class="footer-link-btn" id="footerJoin">Create account</button>
+          <button class="footer-link-btn" id="footerMyTools">My Tools</button>
         </div>
       </div>
     </div>

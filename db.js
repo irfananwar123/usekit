@@ -540,6 +540,22 @@ const db = {
     return tools;
   },
 
+  async listToolsBySubmitter(userId) {
+    if (!userId) return [];
+    if (USE_PG) {
+      const r = await pgQuery(
+        'SELECT * FROM tools WHERE submitted_by = $1 ORDER BY created_at DESC',
+        [userId]
+      );
+      return r.rows.map(normalizeToolRow);
+    }
+    const j = readJsonDb();
+    return j.tools
+      .filter(t => t.submitted_by === userId)
+      .map(normalizeToolRow)
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  },
+
   async getToolById(id) {
     if (USE_PG) {
       const r = await pgQuery('SELECT * FROM tools WHERE id = $1 LIMIT 1', [id]);

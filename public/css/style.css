@@ -4394,3 +4394,813 @@ svg { flex-shrink: 0; }
   .request-tool-card { align-items: flex-start; }
   .detail-trust-grid { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   Follow-up fixes - readable cards, clean hero bento, mobile header,
+   admin legibility, and creator "My Tools" studio
+   ========================================================================== */
+
+/* Hero bento: two non-overlapping cards */
+.hero-bento {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: 16px;
+  align-items: stretch;
+  justify-content: stretch;
+  min-height: 0;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+.mini-card-small,
+.mini-card-large {
+  width: auto;
+  max-width: none;
+  margin-right: 0;
+  transform: none;
+  z-index: auto;
+}
+
+.mini-card-small {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 22px 58px 22px 22px;
+}
+
+.mini-card-small h3 {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.mini-card-small .circle-arrow {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+}
+
+.mini-card-large {
+  display: flex;
+  flex-direction: column;
+  padding: 24px;
+}
+
+.mini-desc { max-width: none; }
+
+.mini-metric { margin-top: auto; }
+
+@media (hover: hover) {
+  .mini-card-small:hover { transform: translateY(-4px); }
+}
+
+/* Tool cards: full names, no clipped actions */
+.tools-grid {
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 20px;
+}
+
+.tool-card {
+  gap: 14px;
+  min-width: 0;
+  padding: 22px;
+}
+
+.tool-card-top {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.tool-card-icon-wrap {
+  min-width: 0;
+}
+
+.tool-card-heading {
+  min-height: 0;
+}
+
+.tool-name {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.tool-category {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
+.card-badges {
+  align-self: flex-start;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.tool-card-bottom {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.tool-meta {
+  min-width: 0;
+  gap: 6px;
+}
+
+.card-actions {
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.card-actions .preview-mini-btn { height: 36px; }
+.card-actions .btn-open { height: 36px; margin-left: auto; }
+
+/* Keep list view tidy after the card restructure */
+.tools-grid.list-view .tool-card-bottom {
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.tools-grid.list-view .card-actions {
+  width: auto;
+  justify-content: flex-end;
+}
+
+.tools-grid.list-view .card-actions .btn-open { margin-left: 0; }
+
+/* Directory "My Tools" shortcut */
+.directory-head-meta { gap: 8px; flex-wrap: wrap; }
+.directory-my-tools-btn { height: 34px; padding: 0 13px; font-size: 0.8rem; }
+
+/* Public toolkit creator section */
+.toolkit-block { margin-bottom: 30px; }
+
+.toolkit-block-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.toolkit-block-title {
+  font-family: var(--font-display);
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.25;
+  margin-top: 4px;
+}
+
+/* Creator studio / My Tools */
+.my-tools-head-actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.my-tools-gate {
+  padding: 46px 24px;
+  text-align: center;
+  background: #FFFFFF;
+  border: 1px dashed var(--card-border-strong);
+  border-radius: 24px;
+  box-shadow: var(--shadow-card);
+}
+
+.my-tools-gate-icon,
+.my-tools-empty-icon {
+  width: 48px;
+  height: 48px;
+  display: inline-grid;
+  place-items: center;
+  margin-bottom: 12px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent);
+  font-size: 1.5rem;
+  font-weight: 600;
+}
+
+.my-tools-gate h3 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  margin-bottom: 8px;
+}
+
+.my-tools-gate p {
+  max-width: 520px;
+  margin: 0 auto 20px;
+  font-size: 0.9rem;
+  line-height: 1.7;
+  color: var(--ink-subtle);
+}
+
+.my-tools-gate-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.my-tools-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.my-tool-publish-panel,
+.my-tools-list-panel {
+  min-width: 0;
+}
+
+.my-tools-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.my-tool-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px;
+  background: #FFFFFF;
+  border: 1px solid var(--card-border);
+  border-radius: 16px;
+}
+
+.my-tool-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.my-tool-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+
+.my-tool-icon img { width: 26px; height: 26px; }
+
+.my-tool-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.my-tool-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.my-tool-name {
+  font-family: var(--font-display);
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.my-tool-meta {
+  font-size: 0.74rem;
+  color: var(--ink-faint);
+  overflow-wrap: anywhere;
+}
+
+.my-tool-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: var(--ink-subtle);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.my-tool-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.my-tools-empty {
+  padding: 34px 18px;
+  text-align: center;
+  background: var(--card-slate);
+  border: 1px dashed var(--card-border-strong);
+  border-radius: 16px;
+}
+
+.my-tools-empty h4 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.my-tools-empty p {
+  max-width: 400px;
+  margin: 0 auto;
+  font-size: 0.84rem;
+  line-height: 1.65;
+  color: var(--ink-subtle);
+}
+
+.my-tools-loading { padding: 24px; text-align: center; }
+
+/* Mobile header: no horizontal overflow */
+@media (max-width: 880px) {
+  .nav-wrap { gap: 8px; }
+
+  .brand {
+    order: 1;
+    margin-right: auto;
+    flex-shrink: 0;
+  }
+
+  .nav-actions {
+    order: 2;
+    margin-left: 0;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
+  .cmd-palette-btn {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .cmd-palette-btn .cmd-palette-label,
+  .cmd-palette-btn .cmd-kbd { display: none; }
+
+  .install-app-btn {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .install-app-btn .install-label { display: none; }
+
+  .auth-slot {
+    gap: 6px;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+
+  .auth-slot .btn-small {
+    height: 36px;
+    padding: 0 11px;
+    font-size: 0.79rem;
+  }
+
+  .share-kit-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .share-kit-label { display: none; }
+
+  .user-badge {
+    height: 36px;
+    padding: 0 5px;
+    max-width: 44px;
+    flex-shrink: 0;
+  }
+
+  .mobile-nav-toggle {
+    order: 3;
+    display: inline-flex;
+    width: 38px;
+    height: 38px;
+    margin-left: 0;
+    flex-shrink: 0;
+  }
+
+  .admin-link-pill {
+    height: 34px;
+    padding: 0 9px;
+    font-size: 0.76rem;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .nav-wrap { gap: 6px; }
+
+  .brand-name { font-size: 1rem; }
+
+  .cmd-palette-btn,
+  .install-app-btn,
+  .mobile-nav-toggle {
+    width: 34px;
+    height: 34px;
+  }
+
+  .auth-slot .btn-small {
+    height: 34px;
+    padding: 0 8px;
+    font-size: 0.75rem;
+  }
+
+  .share-kit-btn { width: 34px; height: 34px; }
+  .user-badge { display: none; }
+  .admin-link-pill { display: none; }
+}
+
+@media (max-width: 720px) {
+  .hero-bento { grid-template-columns: 1fr; gap: 14px; }
+  .mini-card-small { padding: 20px 54px 20px 20px; }
+  .tools-grid { grid-template-columns: 1fr; }
+  .tool-card { padding: 18px; }
+  .card-actions .btn-open { margin-left: auto; }
+  .tools-grid.list-view .tool-card-bottom {
+    flex-direction: row;
+    align-items: center;
+  }
+  .tools-grid.list-view .card-actions { width: auto; }
+  .my-tools-layout { grid-template-columns: 1fr; }
+  .my-tools-head-actions { width: 100%; }
+  .my-tools-gate { padding: 32px 18px; }
+  .my-tool-actions { width: 100%; justify-content: flex-start; }
+}
+
+@media (max-width: 480px) {
+  .toolkit-block-title { font-size: 1.15rem; }
+  .directory-head-meta { width: 100%; }
+  .directory-my-tools-btn { flex: 0 0 auto; }
+  .my-tools-gate-actions { align-items: stretch; }
+  .my-tools-gate-actions .btn { flex: 1 1 auto; }
+}
+
+/* ==========================================================================
+   Admin readability + responsive tables/header
+   ========================================================================== */
+
+.admin-main .container,
+.admin-main .panel,
+.admin-main .admin-grid > *,
+.admin-main .admin-stats > * {
+  min-width: 0;
+}
+
+.admin-body .site-header .nav-wrap {
+  gap: 14px;
+}
+
+.admin-body .nav-actions {
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.admin-body #adminUserChip {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-main .table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-table {
+  min-width: 920px;
+  font-size: 0.86rem;
+}
+
+.admin-table th {
+  padding: 12px 14px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.admin-table td {
+  padding: 14px;
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+
+.table-tool {
+  min-width: 200px;
+  gap: 12px;
+}
+
+.table-tool > div { min-width: 0; }
+
+.table-tool-name {
+  font-size: 0.88rem;
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.table-tool-url {
+  max-width: 230px;
+  font-size: 0.74rem;
+  color: var(--ink-subtle);
+}
+
+.table-actions {
+  min-width: 150px;
+  gap: 6px;
+}
+
+.admin-table .btn-xs,
+.admin-main .btn-xs {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 0.75rem;
+}
+
+.trust-tag {
+  height: 21px;
+  padding: 0 8px;
+  font-size: 0.66rem;
+  color: var(--ink-subtle);
+}
+
+.table-trust { margin-top: 6px; }
+
+.table-clamp {
+  max-width: 280px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.admin-table-narrow { min-width: 600px; }
+.admin-table-reviews { min-width: 780px; }
+
+.admin-stack-main strong { font-size: 0.9rem; }
+.admin-stack-chain { font-size: 0.78rem; }
+.admin-stack-meta { font-size: 0.72rem; }
+
+@media (max-width: 720px) {
+  .admin-body .site-header .nav-wrap {
+    height: auto;
+    min-height: 64px;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+
+  .admin-body .brand { margin-right: auto; }
+
+  .admin-body .nav-actions {
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .admin-body #adminUserChip {
+    max-width: 100%;
+    flex: 1 1 160px;
+  }
+
+  .admin-main { padding: 30px 0 48px; }
+  .admin-head { align-items: flex-start; gap: 14px; }
+  .panel { padding: 18px; border-radius: 16px; }
+  .admin-stats { gap: 10px; }
+  .stat-card { padding: 16px; }
+  .stat-card-value { font-size: 1.7rem; }
+  .admin-table { min-width: 780px; }
+  .admin-table td { padding: 12px; }
+  .table-tool-url { max-width: 180px; }
+  .table-actions { min-width: 140px; }
+}
+
+@media (max-width: 480px) {
+  .admin-stats { grid-template-columns: 1fr 1fr; }
+  .admin-head .btn { width: 100%; }
+  .panel-actions { width: 100%; }
+  .panel-search { width: 100%; }
+  .admin-table { min-width: 720px; }
+  .admin-table-narrow { min-width: 560px; }
+  .admin-table-reviews { min-width: 700px; }
+}
+
+/* Follow-up polish: pending table empty-state stays fully readable */
+.admin-table .empty-row {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.admin-table-pending { min-width: 560px; }
+
+@media (max-width: 720px) {
+  .admin-table-pending { min-width: 520px; }
+}
+
+/* ==========================================================================
+   Header fit: new My Tools link + creator actions never wrap or clip
+   ========================================================================== */
+#siteHeader .container {
+  max-width: 1360px;
+}
+
+.site-header .nav-wrap {
+  gap: 20px;
+}
+
+.site-header .nav-links {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+}
+
+.site-header .nav-links a,
+.site-header .nav-link {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-left: 11px;
+  padding-right: 11px;
+}
+
+.site-header .nav-actions {
+  gap: 6px;
+}
+
+.site-header .auth-slot {
+  gap: 6px;
+  min-width: 0;
+}
+
+.site-header .user-badge {
+  min-width: 0;
+}
+
+.site-header .user-name {
+  min-width: 0;
+}
+
+.site-header .cmd-palette-btn {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.site-header .install-app-btn,
+.site-header .share-kit-btn {
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+@media (min-width: 881px) {
+  .site-header .nav-actions { flex-shrink: 0; }
+  #siteHeader .user-badge { max-width: 150px; }
+}
+
+/* Collapse nav links into the clean menu before the header gets crowded */
+@media (max-width: 1380px) {
+  #siteHeader .nav-wrap {
+    gap: 12px;
+  }
+
+  #siteHeader .brand {
+    order: 1;
+    margin-right: auto;
+  }
+
+  #siteHeader .nav-links {
+    position: absolute;
+    top: var(--header-h);
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    margin: 0;
+    padding: 12px 20px 18px;
+    background: #FFFFFF;
+    border-bottom: 1px solid var(--card-border);
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.08);
+    display: none;
+  }
+
+  #siteHeader .nav-links.open { display: flex; }
+
+  #siteHeader .nav-links a,
+  #siteHeader .nav-link {
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 10px;
+  }
+
+  #siteHeader .nav-actions {
+    order: 2;
+    margin-left: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
+  #siteHeader .mobile-nav-toggle {
+    order: 3;
+    display: inline-flex;
+    width: 40px;
+    height: 40px;
+    margin-left: 0;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 880px) {
+  #siteHeader .nav-actions {
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
+  #siteHeader .share-kit-btn {
+    padding: 0;
+  }
+
+  #siteHeader .nav-actions .btn-small {
+    padding-left: 11px;
+    padding-right: 11px;
+  }
+
+  #siteHeader .auth-slot .btn-small {
+    padding-left: 11px;
+    padding-right: 11px;
+  }
+
+  #siteHeader #btnLogout {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+}
+
+@media (max-width: 720px) {
+  #siteHeader .user-badge { display: none; }
+  #siteHeader .admin-link-pill { display: none; }
+  #siteHeader .nav-wrap { gap: 8px; }
+  #siteHeader .mobile-nav-toggle { width: 38px; height: 38px; }
+}
+
+@media (max-width: 380px) {
+  #siteHeader .nav-wrap { gap: 6px; }
+  #siteHeader .cmd-palette-btn,
+  #siteHeader .install-app-btn,
+  #siteHeader .mobile-nav-toggle {
+    width: 34px;
+    height: 34px;
+  }
+  #siteHeader .auth-slot .btn-small {
+    height: 34px;
+    padding: 0 8px;
+    font-size: 0.75rem;
+  }
+  #siteHeader .share-kit-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+  }
+  #siteHeader .user-badge { display: none; }
+  #siteHeader .admin-link-pill { display: none; }
+}
+
+@media (max-width: 340px) {
+  #siteHeader .install-app-btn { display: none !important; }
+}
