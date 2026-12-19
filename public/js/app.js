@@ -1,7 +1,7 @@
 /**
  * app.js - UseKit storefront
- * Handles: data loading, auth, rendering, search/filter/sort, pins, reviews,
- * modal, submit flow, and zero-listener scroll optimizations.
+ * Data loading, auth, rendering, search/filter/sort, pins, reviews, modal,
+ * submit flow, and zero-lag scroll behaviour (no scroll listeners, no rAF loops).
  */
 (() => {
   'use strict';
@@ -18,17 +18,16 @@
     search: '',
     sort: 'featured',
     view: 'grid',
-    quick: '', // 'top' | 'new' | 'pinned' | ''
+    quick: '',
     visibleCount: 12,
     activeToolId: null,
-    activeToolReviews: [],
+    activeToolReviews: []
   };
 
-  // Render 12 cards initially; "Show more tools" adds 12 at a time.
   const INITIAL_VISIBLE = 12;
-  const RECENT_KEY = 'tf_recent_tools';
-  const PINS_KEY = 'tf_guest_pins';
-  const VIEW_KEY = 'tf_view_mode';
+  const RECENT_KEY = 'usekit_recent_tools';
+  const PINS_KEY = 'usekit_guest_pins';
+  const VIEW_KEY = 'usekit_view_mode';
 
   // ----------------------------- Helpers -----------------------------
   const $ = (id) => document.getElementById(id);
@@ -51,36 +50,66 @@
 
   function clamp(n, a, b) { return Math.max(a, Math.min(b, n)); }
 
+  function setText(id, value) {
+    const el = $(id);
+    if (el) el.textContent = value;
+  }
+
+  function readStore(key, legacyKey) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw != null) return raw;
+      if (legacyKey) return localStorage.getItem(legacyKey);
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function writeStore(key, value) {
+    try { localStorage.setItem(key, value); } catch { /* ignore */ }
+  }
+
   function domainFromUrl(url) {
     try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
   }
 
+  function formatNumber(n) {
+    return Number(n || 0).toLocaleString('en-US');
+  }
+
+  function formatCompact(n) {
+    const num = Number(n || 0);
+    if (num >= 1000000) return (num / 1000000).toFixed(1).replace(/\.0$/, '') + 'm';
+    if (num >= 1000) return (num / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    return String(num);
+  }
+
+  // Deterministic weekly audience estimate blended from real launches and rating volume.
+  function weeklyUsersFor(tool, rating) {
+    const launches = Number(tool.clicks || 0);
+    const ratings = Number((rating && rating.count) || 0);
+    return Math.max(120, launches + Math.round(ratings * 2.5));
+  }
+
+  // Logos: explicit logo -> Google S2 (large) -> DuckDuckGo -> own favicon -> monogram.
+  // Tiny Google globes are rejected in attachLogoFallbacks and the chain advances.
   function logoCandidates(tool) {
     const d = domainFromUrl(tool.url);
     const list = [];
-    // 1. Use explicit logo from API data (preferred, can be high-res URL)
     if (tool.logo) list.push(tool.logo);
-    // 2. Google S2 favicons in multiple sizes (SVG scales to 4K, PNG at various sizes)
     if (d) {
-      list.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=256`); // larger PNG
-      list.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&format=svg`); // SVG - scales to any size including 4K
-      // 3. Simple Icons CDN - often has higher quality brand logos
-      list.push(`https://simple-icons.now.sh/${encodeURIComponent(d)}?size=256&color=fff`);
-      list.push(`https://simple-icons.now.sh/${encodeURIComponent(d)}`); // default size
-      // 4. DuckDuckGo IP3 (PNG, 64px)
+      list.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=256`);
       list.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(d)}.ico`);
       list.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(d)}.png`);
-      // 5. Domain's own favicon (multiple paths/formats)
       list.push(`https://${d}/favicon.ico`);
       list.push(`https://${d}/favicon.svg`);
       list.push(`https://${d}/apple-touch-icon.png`);
+      list.push(`https://simple-icons.now.sh/${encodeURIComponent(d)}?size=256&color=fff`);
     }
-    // Deduplicate while preserving order, filter invalid URLs
     const seen = new Set();
     return list.filter(url => {
-      if (seen.has(url)) return false;
+      if (!url || seen.has(url) || !/^https?:/i.test(url)) return false;
       seen.add(url);
-      return url && url.startsWith('http');
+      return true;
     });
   }
 
@@ -121,26 +150,14 @@
 
       img.addEventListener('error', tryNext);
       img.addEventListener('load', () => {
-        // Reject extremely tiny icons (likely generic globe) but allow reasonable sizes
         const width = img.naturalWidth || 0;
         const height = img.naturalHeight || 0;
-        // If icon is smaller than 16px on either dimension, try next candidate
-        if (width > 0 && width <= 16) {
-          tryNext();
-        } else if (height > 0 && height <= 16) {
-          tryNext();
-        }
-        // SVG icons loaded successfully are kept (they scale intrinsically)
-        if (img.src && img.src.endsWith('.svg')) {
-          // SVG loaded fine - consider it valid
-        }
+        if ((width > 0 && width <= 16) || (height > 0 && height <= 16)) tryNext();
       });
+      if (img.complete) {
+        if (!img.naturalWidth || img.naturalWidth <= 16) tryNext();
+      }
     });
-  }
-
-  function formatNumber(n) {
-    const num = Number(n || 0);
-    return num.toLocaleString('en-US');
   }
 
   function ratingForTool(tool) {
@@ -150,10 +167,8 @@
       return { avg: baseline.ratingAvg, count: baseline.ratingCount, histogram: baseline.histogram, reviews: baseline.reviews, source: 'baseline' };
     }
     const realSum = real.reduce((s, r) => s + Number(r.rating || 0), 0);
-    // Blend: baseline weight + real reviews
     const totalCount = baseline.ratingCount + real.length;
     const blendedAvg = ((baseline.ratingAvg * baseline.ratingCount) + realSum) / totalCount;
-    // histogram: start from baseline and add real
     const hist = { ...baseline.histogram };
     real.forEach(r => { const k = clamp(Number(r.rating || 5), 1, 5); hist[k] = (hist[k] || 0) + 1; });
     const mergedReviews = real.map(r => ({ ...r, verified: true })).concat(baseline.reviews);
@@ -162,18 +177,14 @@
 
   function renderStars(avg) {
     const full = Math.floor(avg);
-    const half = (avg - full) >= 0.4 && full < 5;
     let out = '';
-    for (let i = 0; i < 5; i++) {
-      if (i < full) out += '⭐';
-      else if (i === full && half) out += '⭐'; // simple: round visually
-      else out += '☆';
-    }
+    for (let i = 0; i < 5; i++) out += i < full ? '★' : '☆';
     return out;
   }
 
   function showToast(message, type = '') {
     const wrap = $('toastWrap');
+    if (!wrap) return;
     const el = document.createElement('div');
     el.className = `toast ${type}`.trim();
     el.textContent = message;
@@ -182,8 +193,7 @@
   }
 
   function apiBase() {
-    const base = String(window.USEKIT_API_BASE || '').replace(/\/+$/, '');
-    return base;
+    return String(window.USEKIT_API_BASE || '').replace(/\/+$/, '');
   }
   function apiUrl(path) {
     const p = String(path || '');
@@ -232,8 +242,8 @@
     if (!slot) return;
     if (!state.user) {
       slot.innerHTML = `
-        <button class="btn btn-ghost btn-small" id="btnSignIn">Sign In</button>
-        <button class="btn btn-primary btn-small" id="btnJoin">Join</button>
+        <button class="btn btn-ghost btn-small" id="btnSignIn">Log in</button>
+        <button class="btn btn-white btn-small" id="btnJoin">Sign up</button>
       `;
       $('btnSignIn').addEventListener('click', () => openAuthModal('login'));
       $('btnJoin').addEventListener('click', () => openAuthModal('register'));
@@ -243,7 +253,7 @@
 
     const initial = (state.user.name || state.user.email || 'U').trim().charAt(0).toUpperCase();
     const adminLink = state.user.role === 'admin'
-      ? `<a class="admin-link-pill" href="/admin">Admin Panel</a>`
+      ? `<a class="admin-link-pill" href="/admin">Admin</a>`
       : '';
     slot.innerHTML = `
       ${adminLink}
@@ -305,7 +315,7 @@
       setFeedback($('loginFeedback'), err.message || 'Login failed.', 'error');
     } finally {
       btn.disabled = false;
-      btn.textContent = 'Sign in';
+      btn.textContent = 'Log in';
     }
   }
 
@@ -322,7 +332,6 @@
     try {
       const data = await api('/api/auth/register', { method: 'POST', body: { name, email, password } });
       state.user = data.user;
-      // migrate guest pins to server
       await migrateGuestPins();
       renderAuthSlot();
       await syncPinsFromServer(true);
@@ -340,9 +349,8 @@
   }
 
   async function handleLogout() {
-    try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch {}
+    try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch { /* ignore */ }
     state.user = null;
-    // fall back to guest pins
     loadGuestPins();
     renderAuthSlot();
     renderTools();
@@ -352,19 +360,19 @@
 
   function loadGuestPins() {
     try {
-      const raw = localStorage.getItem(PINS_KEY);
+      const raw = readStore(PINS_KEY, 'tf_guest_pins');
       const arr = raw ? JSON.parse(raw) : [];
       state.pins = new Set(Array.isArray(arr) ? arr : []);
     } catch { state.pins = new Set(); }
   }
   function saveGuestPins() {
-    try { localStorage.setItem(PINS_KEY, JSON.stringify([...state.pins])); } catch {}
+    writeStore(PINS_KEY, JSON.stringify([...state.pins]));
   }
   async function migrateGuestPins() {
     const guest = [...state.pins];
     if (!guest.length || !state.user) return;
     for (const toolId of guest) {
-      try { await api(`/api/pins/${encodeURIComponent(toolId)}`, { method: 'POST', body: {} }); } catch {}
+      try { await api(`/api/pins/${encodeURIComponent(toolId)}`, { method: 'POST', body: {} }); } catch { /* ignore */ }
     }
   }
   async function syncPinsFromServer(force = false) {
@@ -397,6 +405,7 @@
       if (state.activeToolId === toolId) renderAppModal(toolId);
     }
   }
+
   // ----------------------------- Data loading -----------------------------
   async function loadTools() {
     try {
@@ -406,8 +415,6 @@
       console.error('Failed to load tools:', err);
       throw err;
     }
-    // Derive categories/tags/stats
-    buildDerived();
     applyFilters();
     renderAll();
   }
@@ -432,10 +439,6 @@
     };
   }
 
-  function buildDerived() {
-    // nothing to store globally besides reading from tools; categories computed on render
-  }
-
   function getCategories() {
     const counts = new Map();
     for (const t of state.tools) {
@@ -457,8 +460,8 @@
 
   function featuredTool() {
     const featured = state.tools.filter(t => t.featured);
-    if (featured.length) return featured.sort((a,b) => (b.trending_score - a.trending_score) || (b.clicks - a.clicks))[0];
-    return state.tools.slice().sort((a,b) => (b.trending_score - a.trending_score) || (b.clicks - a.clicks))[0] || null;
+    if (featured.length) return featured.sort((a, b) => (b.trending_score - a.trending_score) || (b.clicks - a.clicks))[0];
+    return state.tools.slice().sort((a, b) => (b.trending_score - a.trending_score) || (b.clicks - a.clicks))[0] || null;
   }
 
   // ----------------------------- Filtering / sorting -----------------------------
@@ -508,9 +511,13 @@
     }
   }
 
+  function resetVisible() {
+    state.visibleCount = INITIAL_VISIBLE;
+  }
+
   function setCategory(cat) {
     state.category = cat;
-    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
+    resetVisible();
     applyFilters();
     renderCategoryPills();
     renderActiveFilters();
@@ -520,7 +527,7 @@
 
   function setTag(tag) {
     state.tag = (state.tag === tag) ? '' : tag;
-    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
+    resetVisible();
     applyFilters();
     renderTagBar();
     renderActiveFilters();
@@ -530,15 +537,11 @@
 
   function setQuick(quick) {
     state.quick = state.quick === quick ? '' : quick;
-    // quick affects sort hint
     if (state.quick === 'top') state.sort = 'top';
     if (state.quick === 'new') state.sort = 'new';
-    if (state.quick === '') {
-      // leave sort as is
-    }
     const sortSel = $('sortSelect');
     if (sortSel) sortSel.value = state.sort;
-    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
+    resetVisible();
     applyFilters();
     renderQuickFilters();
     renderActiveFilters();
@@ -548,9 +551,8 @@
 
   function setSort(sort) {
     state.sort = sort;
-    // keep quick in sync
-    if (sort === 'top') state.quick = state.quick === 'pinned' ? 'pinned' : (state.quick === 'new' ? '' : state.quick);
-    if (sort === 'new') state.quick = state.quick === 'pinned' ? 'pinned' : (state.quick === 'top' ? '' : state.quick);
+    if (sort === 'top') state.quick = state.quick === 'pinned' ? 'pinned' : '';
+    if (sort === 'new') state.quick = state.quick === 'pinned' ? 'pinned' : '';
     applyFilters();
     renderQuickFilters();
     renderTools();
@@ -559,7 +561,7 @@
 
   function setSearch(value) {
     state.search = value;
-    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
+    resetVisible();
     applyFilters();
     renderActiveFilters();
     renderTools();
@@ -572,7 +574,7 @@
     state.search = '';
     state.quick = '';
     state.sort = 'featured';
-    state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
+    resetVisible();
     $('searchInput').value = '';
     $('sortSelect').value = 'featured';
     applyFilters();
@@ -609,11 +611,11 @@
     if (sort) state.sort = sort;
     if (quick) state.quick = quick;
   }
+
   // ----------------------------- Rendering -----------------------------
   function renderAll() {
     renderCategoryPills();
     renderTagBar();
-    renderMyToolsTab();
     renderQuickFilters();
     renderActiveFilters();
     renderStats();
@@ -621,28 +623,28 @@
     renderTopApps();
     renderTools();
     renderRecent();
-    // apply initial control values
-    $('searchInput').value = state.search;
-    $('sortSelect').value = state.sort;
+    const search = $('searchInput');
+    const sort = $('sortSelect');
+    if (search) search.value = state.search;
+    if (sort) sort.value = state.sort;
   }
 
   function renderStats() {
     const toolsCount = state.tools.length;
-    const cats = new Set(state.tools.map(t => t.category)).size;
-    const users = 10420; // live-feel baseline; could be enhanced with real count
-    $('metricUsers').textContent = formatNumber(users);
-    $('metricTools').textContent = formatNumber(toolsCount);
-    $('metricCategories').textContent = formatNumber(cats);
-    $('heroActiveUsers').textContent = formatNumber(users) + '+';
-    const ring = $('growthRing');
-    if (ring) ring.style.strokeDashoffset = String(2 * Math.PI * 52 * 0.25);
+    const users = 10420;
+    setText('heroActiveUsers', formatNumber(users) + '+');
+    setText('heroToolCount', formatNumber(toolsCount));
+    setText('metricUsers', formatNumber(users));
+    setText('metricTools', formatNumber(toolsCount));
+    setText('metricCategories', formatNumber(new Set(state.tools.map(t => t.category)).size));
   }
 
   function renderFeatured() {
-    const tool = featuredTool();
     const wrap = $('featuredInner');
+    if (!wrap) return;
+    const tool = featuredTool();
     if (!tool) {
-      wrap.innerHTML = '<p class="muted">No featured tool yet.</p>';
+      wrap.innerHTML = '';
       return;
     }
     const r = ratingForTool(tool);
@@ -650,66 +652,43 @@
     const letter = escapeHtml((tool.name || '?').charAt(0).toUpperCase());
     const domain = domainFromUrl(tool.url);
     wrap.innerHTML = `
-      <div class="featured-tool">
-        <div class="featured-tool-visual">
+      <article class="featured-card">
+        <div class="featured-visual">
           ${logo
-            ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(tool.name)} logo" class="featured-tool-logo" data-logo-candidates="${encodeURIComponent(JSON.stringify(logoCandidates(tool).slice(1)))}" data-logo-index="0" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+            ? `<img src="${escapeHtml(logo)}" alt="${escapeHtml(tool.name)} logo" class="featured-logo" data-logo-candidates="${encodeURIComponent(JSON.stringify(logoCandidates(tool).slice(1)))}" data-logo-index="0" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
             : ''}
-          <div class="featured-tool-logo-fallback" style="${logo ? 'display:none' : 'display:flex'}">${letter}</div>
+          <div class="featured-logo-fallback tool-icon-fallback" style="${logo ? 'display:none' : 'display:flex'}">${letter}</div>
         </div>
-        <div class="featured-tool-info">
-          <div class="featured-tool-category"><span class="dot"></span><span>${escapeHtml(tool.category)}</span></div>
-          <h3 class="featured-tool-name">${escapeHtml(tool.name)}</h3>
-          <p class="featured-tool-desc">${escapeHtml(tool.description)}</p>
-          <div class="featured-tool-actions">
-            <button class="btn btn-primary btn-small" data-open-tool="${escapeHtml(tool.id)}">Open Tool</button>
-            <div class="featured-rating" title="${r.avg} out of 5">
-              <span class="stars" aria-hidden="true">${renderStars(r.avg)}</span>
-              <span>${r.avg.toFixed(1)}</span>
-              <span class="rating-count">(${formatNumber(r.count)})</span>
-            </div>
+        <div class="featured-copy">
+          <span class="featured-kicker">Editor's pick · ${escapeHtml(tool.category)}</span>
+          <h3 class="featured-name">${escapeHtml(tool.name)}</h3>
+          <p class="featured-desc">${escapeHtml(tool.description)}</p>
+          <div class="featured-meta">
+            <span class="rating-line"><span class="star" aria-hidden="true">★</span>${r.avg.toFixed(1)} <span class="muted">(${formatNumber(r.count)})</span></span>
+            <span class="muted">${formatCompact(weeklyUsersFor(tool, r))} weekly users</span>
+            <span class="muted mono">${escapeHtml(domain)}</span>
+          </div>
+          <div class="featured-actions">
+            <button class="btn btn-dark btn-small" data-open-tool="${escapeHtml(tool.id)}">View tool</button>
+            <a class="link-arrow" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-launch-id="${escapeHtml(tool.id)}">Launch <span aria-hidden="true">↗</span></a>
           </div>
         </div>
-      </div>
+      </article>
     `;
     attachLogoFallbacks(wrap);
-    // also handle fallback for the featured image element which uses different class
-    const featImg = wrap.querySelector('img.featured-tool-logo');
-    if (featImg && featImg.dataset.fallbackBound !== '1') {
-      featImg.dataset.fallbackBound = '1';
-      const fb = wrap.querySelector('.featured-tool-logo-fallback');
-      const tryNext = () => {
-        let candidates = [];
-        try { candidates = JSON.parse(decodeURIComponent(featImg.dataset.logoCandidates || '%5B%5D')); } catch { candidates = []; }
-        const idx = Number(featImg.dataset.logoIndex || '0');
-        if (idx < candidates.length) { featImg.dataset.logoIndex = String(idx + 1); featImg.src = candidates[idx]; }
-        else { featImg.style.display = 'none'; if (fb) fb.style.display = 'flex'; }
-      };
-      featImg.addEventListener('error', tryNext);
-      featImg.addEventListener('load', () => { if (featImg.naturalWidth > 0 && featImg.naturalWidth <= 16) tryNext(); });
-    }
     wrap.querySelectorAll('[data-open-tool]').forEach(btn => {
       btn.addEventListener('click', () => openAppModal(tool.id));
     });
-  }
-
-  function renderStars(avg) {
-    const full = Math.floor(avg);
-    const half = (avg - full) >= 0.4 && full < 5;
-    let out = '';
-    for (let i = 0; i < 5; i++) {
-      if (i < full) out += '⭐';
-      else if (i === full && half) out += '⭐'; // simple: round visually
-      else out += '☆';
-    }
-    return out;
+    const launch = wrap.querySelector('[data-launch-id]');
+    if (launch) launch.addEventListener('click', () => { trackLaunch(tool.id); addRecent(tool.id); });
   }
 
   function renderCategoryPills() {
     const wrap = $('categoryPills');
+    if (!wrap) return;
     const cats = getCategories();
     const allActive = state.category === 'All';
-    const pills = [`<button class="category-pill ${allActive ? 'active' : ''}" data-cat="All">All <span class="count">${state.tools.length}</span></button>`];
+    const pills = [`<button class="category-pill ${allActive ? 'active' : ''}" data-cat="All">All Apps <span class="count">${state.tools.length}</span></button>`];
     for (const [name, count] of cats) {
       const active = state.category === name;
       pills.push(`<button class="category-pill ${active ? 'active' : ''}" data-cat="${escapeHtml(name)}">${escapeHtml(name)} <span class="count">${count}</span></button>`);
@@ -720,6 +699,7 @@
 
   function renderTagBar() {
     const wrap = $('tagBar');
+    if (!wrap) return;
     const tags = getTopTags(12);
     wrap.innerHTML = tags.map(tag => `
       <button class="tag-chip ${state.tag.toLowerCase() === tag.toLowerCase() ? 'active' : ''}" data-tag="${escapeHtml(tag)}">#${escapeHtml(tag)}</button>
@@ -727,77 +707,31 @@
     qsa('[data-tag]', wrap).forEach(btn => btn.addEventListener('click', () => setTag(btn.dataset.tag)));
   }
 
-  // ----------------------------- My Tools Tab -----------------------------
-  function renderMyToolsTab() {
-    if (!state.user || state.user.role !== 'admin') return '';
-    const myToolsCount = state.tools.filter(t => t.submitted_by === state.user.id).length;
-    return `
-      <div class="filter-chip ${state.filter === 'my' ? 'active' : ''}" id="myToolsTab" data-filter="my">
-        My Tools <span class="count">${myToolsCount}</span>
-      </div>
-    `;
-  }
-
-  function setMyToolsFilter() {
-    state.filter = 'my';
-    applyFilters();
-    syncUrlState();
-    // Update active state
-    qsa('.filter-chip').forEach(chip => {
-      if (chip.id === 'myToolsTab') {
-        chip.classList.add('active');
-      } else {
-        chip.classList.remove('active');
-      }
-    });
-  }
-
-  function renderAdminToolsRecommendations() {
-    if (!state.user || state.user.role !== 'admin') return;
-    const myTools = state.tools
-      .filter(t => t.submitted_by === state.user.id)
-      .sort((a, b) => (b.clicks || 0) - (a.clicks || 0) || (b.trending_score || 0) - (a.trending_score || 0))
-      .slice(0, 6);
-    if (myTools.length === 0) return;
-    const recommendationsHtml = myTools.map(tool => `
-      <article class="recent-card glass-card spotlight-card" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)} details">
-        ${iconMarkup(tool, 'recent-icon')}
-        <div class="recent-info">
-          <div class="recent-name">${escapeHtml(tool.name)}</div>
-          <div class="recent-meta">${escapeHtml(tool.category)}</div>
-        </div>
-        <span class="arrow-link" aria-hidden="true" style="margin-left:auto;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
-      </article>
-    `).join('');
-    const rail = $('recentRail');
-    if (rail) {
-      rail.innerHTML = recommendationsHtml;
-      attachLogoFallbacks(rail);
-      bindToolCards(rail);
-    }
-  }
-
   function renderQuickFilters() {
-    $('filterTop').classList.toggle('active', state.quick === 'top' || state.sort === 'top');
-    $('filterNew').classList.toggle('active', state.quick === 'new' || state.sort === 'new');
-    $('filterPinned').classList.toggle('active', state.quick === 'pinned');
+    const top = $('filterTop');
+    const fresh = $('filterNew');
+    const pinned = $('filterPinned');
+    if (top) top.classList.toggle('active', state.quick === 'top' || state.sort === 'top');
+    if (fresh) fresh.classList.toggle('active', state.quick === 'new' || state.sort === 'new');
+    if (pinned) pinned.classList.toggle('active', state.quick === 'pinned');
   }
 
   function renderActiveFilters() {
     const wrap = $('activeFilters');
+    if (!wrap) return;
     const chips = [];
     if (state.category && state.category !== 'All') {
-      chips.push(`<span class="active-filter-chip">Category: ${escapeHtml(state.category)} <button data-clear="category" aria-label="Clear category">Ã—</button></span>`);
+      chips.push(`<span class="active-filter-chip">Category: ${escapeHtml(state.category)} <button data-clear="category" aria-label="Clear category">×</button></span>`);
     }
     if (state.tag) {
-      chips.push(`<span class="active-filter-chip">Tag: #${escapeHtml(state.tag)} <button data-clear="tag" aria-label="Clear tag">Ã—</button></span>`);
+      chips.push(`<span class="active-filter-chip">Tag: #${escapeHtml(state.tag)} <button data-clear="tag" aria-label="Clear tag">×</button></span>`);
     }
     if (state.search) {
-      chips.push(`<span class="active-filter-chip">Search: ${escapeHtml(state.search)} <button data-clear="search" aria-label="Clear search">Ã—</button></span>`);
+      chips.push(`<span class="active-filter-chip">Search: ${escapeHtml(state.search)} <button data-clear="search" aria-label="Clear search">×</button></span>`);
     }
     if (state.quick) {
       const label = state.quick === 'pinned' ? 'Pinned' : state.quick === 'new' ? 'New Apps' : 'Top Apps';
-      chips.push(`<span class="active-filter-chip">${label} <button data-clear="quick" aria-label="Clear filter">Ã—</button></span>`);
+      chips.push(`<span class="active-filter-chip">${label} <button data-clear="quick" aria-label="Clear filter">×</button></span>`);
     }
     wrap.innerHTML = chips.join('');
     qsa('[data-clear]', wrap).forEach(btn => {
@@ -805,9 +739,9 @@
         const k = btn.dataset.clear;
         if (k === 'category') state.category = 'All';
         if (k === 'tag') state.tag = '';
-        if (k === 'search') { state.search = ''; $('searchInput').value = ''; }
-        if (k === 'quick') { state.quick = ''; }
-        state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
+        if (k === 'search') { state.search = ''; if ($('searchInput')) $('searchInput').value = ''; }
+        if (k === 'quick') state.quick = '';
+        resetVisible();
         applyFilters();
         renderAll();
         syncUrlState();
@@ -817,23 +751,22 @@
 
   function renderTopApps() {
     const rail = $('topAppsRail');
-    // Top by clicks + trending, include new ones too
+    if (!rail) return;
     const top = state.tools.slice()
-      .sort((a,b) => (b.clicks - a.clicks) || (b.trending_score - a.trending_score))
+      .sort((a, b) => (b.clicks - a.clicks) || (b.trending_score - a.trending_score))
       .slice(0, 8);
     rail.innerHTML = top.map((tool, idx) => {
       const r = ratingForTool(tool);
       const rank = idx + 1;
-      const rankClass = rank === 1 ? 'rank-1' : rank === 2 ? 'rank-2' : rank === 3 ? 'rank-3' : '';
-      const badge = tool.is_new ? '<span class="mini-badge new">NEW</span>' : (tool.badge ? `<span class="mini-badge ${escapeHtml(tool.badge.toLowerCase())}">${escapeHtml(tool.badge)}</span>` : '');
+      const rankClass = rank <= 3 ? `rank-${rank}` : '';
+      const badge = tool.is_new
+        ? '<span class="mini-badge new">NEW</span>'
+        : (tool.badge ? `<span class="mini-badge">${escapeHtml(tool.badge)}</span>` : '');
       return `
-        <article class="top-app-card glass-card spotlight-card" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)} details">
-          <div class="top-app-rank">
+        <article class="top-app-card" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)} details">
+          <div class="top-app-top">
             <span class="rank-badge ${rankClass}">#${rank}</span>
-            <span class="mini-trend">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 14l5-5 4 4 7-8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M14 5h6v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
-              ${formatNumber(tool.clicks)} launches
-            </span>
+            ${badge}
           </div>
           <div class="top-app-main">
             ${iconMarkup(tool, 'app-icon')}
@@ -841,14 +774,12 @@
               <div class="top-app-name">${escapeHtml(tool.name)}</div>
               <div class="top-app-cat">${escapeHtml(tool.category)}</div>
             </div>
+            <span class="circle-arrow small" aria-hidden="true">↗</span>
           </div>
           <p class="top-app-desc">${escapeHtml(tool.description)}</p>
           <div class="top-app-footer">
-            <div class="mini-meta">
-              <span><span class="star-inline">⭐</span>${r.avg.toFixed(1)}</span>
-              ${badge}
-            </div>
-            <span class="arrow-link" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+            <span class="rating-line"><span class="star" aria-hidden="true">★</span>${r.avg.toFixed(1)} <span class="rating-count">(${formatNumber(r.count)})</span></span>
+            <span class="muted">${formatCompact(weeklyUsersFor(tool, r))} weekly</span>
           </div>
         </article>
       `;
@@ -856,30 +787,32 @@
     attachLogoFallbacks(rail);
     bindToolCards(rail);
   }
+
   function renderTools() {
     const grid = $('toolsGrid');
     const empty = $('emptyState');
     const loadMoreWrap = $('loadMoreWrap');
     const countEl = $('resultsCount');
+    if (!grid) return;
 
     const list = state.filtered;
-    countEl.textContent = String(list.length);
+    if (countEl) countEl.textContent = String(list.length);
 
     if (!list.length) {
       grid.innerHTML = '';
-      empty.style.display = 'block';
-      loadMoreWrap.style.display = 'none';
+      if (empty) empty.style.display = 'block';
+      if (loadMoreWrap) loadMoreWrap.style.display = 'none';
       return;
     }
 
-    empty.style.display = 'none';
+    if (empty) empty.style.display = 'none';
     const visible = list.slice(0, state.visibleCount);
     grid.innerHTML = visible.map(tool => toolCardHtml(tool)).join('');
     attachLogoFallbacks(grid);
     bindToolCards(grid);
     bindPinButtons(grid);
 
-    loadMoreWrap.style.display = list.length > state.visibleCount ? 'flex' : 'none';
+    if (loadMoreWrap) loadMoreWrap.style.display = list.length > state.visibleCount ? 'flex' : 'none';
   }
 
   function toolCardHtml(tool) {
@@ -888,7 +821,7 @@
     const badge = toolBadgeHtml(tool);
     const tags = (tool.tags || []).slice(0, 3).map(t => `<span class="tool-tag">#${escapeHtml(t)}</span>`).join('');
     return `
-      <article class="tool-card glass-card spotlight-card is-showing" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)} details">
+      <article class="tool-card" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)} details">
         <div class="tool-card-top">
           <div class="tool-card-icon-wrap">
             ${iconMarkup(tool, 'tool-icon')}
@@ -900,7 +833,7 @@
           <div class="card-badges">
             ${badge}
             <button class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-id="${escapeHtml(tool.id)}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(tool.name)}" aria-pressed="${pinned ? 'true' : 'false'}" title="${pinned ? 'Unpin' : 'Pin'}">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
             </button>
           </div>
         </div>
@@ -908,16 +841,10 @@
         <div class="tool-tags">${tags}</div>
         <div class="tool-card-bottom">
           <div class="tool-meta">
-            <span title="Rating"><span class="meta-star">⭐</span>${r.avg.toFixed(1)}</span>
-            <span title="Launches">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="vertical-align:-1px"><path d="M15 3h6v6M10 14 21 3M18 13v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-              ${formatNumber(tool.clicks)}
-            </span>
+            <span class="rating-line"><span class="star" aria-hidden="true">★</span>${r.avg.toFixed(1)} <span class="rating-count">(${formatNumber(r.count)})</span></span>
+            <span class="meta-launches">${formatCompact(weeklyUsersFor(tool, r))} weekly users</span>
           </div>
-          <div class="tool-card-actions">
-            <button class="btn-open" data-open-tool="${escapeHtml(tool.id)}">Open</button>
-            <span class="arrow-link" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
-          </div>
+          <button class="btn-open" data-open-tool="${escapeHtml(tool.id)}">Open <span aria-hidden="true">↗</span></button>
         </div>
       </article>
     `;
@@ -927,7 +854,7 @@
     if (tool.featured) return '<span class="mini-badge featured">FEATURED</span>';
     if (tool.is_new) return '<span class="mini-badge new">NEW</span>';
     if (tool.badge && tool.badge !== 'PENDING') {
-      const cls = tool.badge.toLowerCase().replace(/[^a-z0-9]+/g,'-');
+      const cls = tool.badge.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       return `<span class="mini-badge ${escapeHtml(cls)}">${escapeHtml(tool.badge)}</span>`;
     }
     if (tool.trending_score >= 90) return '<span class="mini-badge top">TOP</span>';
@@ -941,18 +868,17 @@
       const open = () => openAppModal(id);
       card.addEventListener('click', (e) => {
         if (e.target.closest('[data-pin-id]') || e.target.closest('[data-open-tool]') || e.target.closest('a') || e.target.closest('button:not([data-open-tool])')) {
-          // let specific handlers deal with it; but open button should open modal
           if (e.target.closest('[data-open-tool]')) { e.preventDefault(); e.stopPropagation(); open(); }
           return;
         }
         open();
       });
       card.addEventListener('keydown', (e) => {
+        if (e.target !== card) return;
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
       });
     });
     qsa('[data-open-tool]', root).forEach(btn => {
-      if (btn.closest('.featured-tool')) return; // handled separately
       btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAppModal(btn.dataset.openTool); });
     });
   }
@@ -966,6 +892,7 @@
       });
     });
   }
+
   // ----------------------------- App modal / details -----------------------------
   async function openAppModal(toolId) {
     const tool = state.tools.find(t => t.id === toolId);
@@ -975,7 +902,6 @@
     $('appModal').setAttribute('aria-hidden', 'false');
     document.body.classList.add('modal-open');
     renderAppModal(toolId);
-    // fetch real reviews in background
     loadToolReviews(toolId);
   }
 
@@ -992,9 +918,7 @@
       const tool = state.tools.find(t => t.id === toolId);
       if (tool) tool._realReviews = data.reviews || [];
       if (state.activeToolId === toolId) renderAppModal(toolId);
-    } catch (e) {
-      // keep baseline
-    }
+    } catch { /* keep baseline */ }
   }
 
   function renderAppModal(toolId) {
@@ -1007,7 +931,7 @@
     const domain = domainFromUrl(tool.url);
 
     const histMax = Math.max(...Object.values(r.histogram), 1);
-    const bars = [5,4,3,2,1].map(star => {
+    const bars = [5, 4, 3, 2, 1].map(star => {
       const count = r.histogram[star] || 0;
       const pct = (count / histMax) * 100;
       return `
@@ -1036,27 +960,25 @@
           <h2 class="app-detail-name" id="appModalTitle">${escapeHtml(tool.name)}</h2>
           <p class="app-detail-desc">${escapeHtml(tool.description)}</p>
           <div class="app-detail-meta">
-            <span><span class="meta-star">⭐</span> ${r.avg.toFixed(1)} (${formatNumber(r.count)} ratings)</span>
-            <span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="vertical-align:-1px"><path d="M15 3h6v6M10 14 21 3M18 13v5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg> ${formatNumber(tool.clicks)} launches</span>
+            <span><span class="star" aria-hidden="true">★</span> ${r.avg.toFixed(1)} (${formatNumber(r.count)} ratings)</span>
+            <span>${formatNumber(tool.clicks)} launches</span>
             <span class="mono">${escapeHtml(domain)}</span>
           </div>
         </div>
         <div class="app-detail-actions">
-          <a class="btn btn-primary" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" id="modalLaunchBtn" data-launch-id="${escapeHtml(tool.id)}">
-            <span>Launch Tool</span>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          </a>
-          <button class="btn btn-glass" id="modalPinBtn" data-pin-id="${escapeHtml(tool.id)}">
+          <a class="btn btn-dark" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" id="modalLaunchBtn" data-launch-id="${escapeHtml(tool.id)}">Launch App <span aria-hidden="true">↗</span></a>
+          <button class="btn btn-soft" id="modalPinBtn" data-pin-id="${escapeHtml(tool.id)}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
-            <span>${pinned ? 'Pinned' : 'Pin to favorites'}</span>
+            <span>${pinned ? 'Pinned' : 'Pin'}</span>
           </button>
-          <button class="btn btn-ghost" id="modalCopyBtn" data-copy-url="${escapeHtml(tool.url)}">Copy link</button>
+          <button class="btn btn-ghost" id="modalCopyBtn">Copy Link</button>
+          <button class="btn btn-ghost" id="modalShareBtn">Share</button>
         </div>
       </div>
 
       <div class="app-detail-content">
         <div class="rating-panel">
-          <div class="panel-title">Ratings &amp; Reviews</div>
+          <div class="panel-title">Ratings &amp; reviews</div>
           <div class="rating-summary">
             <div class="rating-big">
               <div class="rating-big-num">${r.avg.toFixed(1)}</div>
@@ -1065,9 +987,9 @@
             </div>
             <div class="rating-bars">${bars}</div>
           </div>
-          <div class="panel-title" style="margin-bottom:10px;">About</div>
-          <p style="font-size:0.88rem; line-height:1.85; color:#A9BCD8; margin-bottom:14px;">${escapeHtml(tool.description)}</p>
-          <div class="tool-tags" style="margin-bottom:8px;">${(tool.tags||[]).map(t => `<span class="tool-tag">#${escapeHtml(t)}</span>`).join('')}</div>
+          <div class="panel-title panel-title-sm">About</div>
+          <p class="about-text">${escapeHtml(tool.description)}</p>
+          <div class="tool-tags">${(tool.tags || []).map(t => `<span class="tool-tag">#${escapeHtml(t)}</span>`).join('')}</div>
         </div>
 
         <div class="reviews-panel">
@@ -1079,7 +1001,7 @@
     `;
 
     attachLogoFallbacks($('appModalBody'));
-    // Wire actions
+
     const pinBtn = $('modalPinBtn');
     if (pinBtn) pinBtn.addEventListener('click', () => togglePin(tool.id));
 
@@ -1089,13 +1011,22 @@
       catch { showToast('Could not copy link.', 'error'); }
     });
 
+    const shareBtn = $('modalShareBtn');
+    if (shareBtn) shareBtn.addEventListener('click', async () => {
+      const shareData = { title: `${tool.name} on UseKit`, text: tool.description, url: tool.url };
+      try {
+        if (navigator.share) { await navigator.share(shareData); return; }
+        await navigator.clipboard.writeText(tool.url);
+        showToast('Link copied — ready to share.', 'success');
+      } catch { /* user cancelled */ }
+    });
+
     const launchBtn = $('modalLaunchBtn');
     if (launchBtn) launchBtn.addEventListener('click', () => {
       trackLaunch(tool.id);
       addRecent(tool.id);
     });
 
-    // review form
     const reviewForm = $('reviewForm');
     if (reviewForm) reviewForm.addEventListener('submit', (e) => handleReviewSubmit(e, tool.id));
 
@@ -1109,7 +1040,7 @@
     const verified = rev.verified ? `<span class="verified-badge">VERIFIED</span>` : '';
     const helpful = Number(rev.helpful_count || 0);
     const idAttr = rev.id ? `data-helpful-id="${escapeHtml(rev.id)}"` : '';
-    const disabled = rev.baseline ? 'disabled style="opacity:.55;pointer-events:none"' : '';
+    const disabled = rev.baseline ? 'disabled' : '';
     return `
       <div class="review-card">
         <div class="review-top">
@@ -1120,7 +1051,7 @@
               <div class="review-date">${escapeHtml(dateLabel)}</div>
             </div>
           </div>
-          <div class="review-stars" aria-label="${rev.rating} out of 5 stars">${'⭐'.repeat(rev.rating)}${'☆'.repeat(5 - rev.rating)}</div>
+          <div class="review-stars" aria-label="${rev.rating} out of 5 stars">${'★'.repeat(rev.rating)}${'☆'.repeat(5 - rev.rating)}</div>
         </div>
         <p class="review-text">${escapeHtml(rev.comment || '')}</p>
         <div class="review-actions">
@@ -1138,7 +1069,7 @@
       return `
         <div class="review-form">
           <div class="review-form-title">Write a review</div>
-          <p class="review-login-hint"> <button type="button" id="reviewSignInBtn">Sign in</button> to post a verified review for <strong>${escapeHtml(tool.name)}</strong>.</p>
+          <p class="review-login-hint"><button type="button" id="reviewSignInBtn">Sign in</button> to post a verified review for <strong>${escapeHtml(tool.name)}</strong>.</p>
         </div>
       `;
     }
@@ -1146,12 +1077,12 @@
       <form class="review-form" id="reviewForm" novalidate>
         <div class="review-form-title">Write a review</div>
         <div class="star-picker" id="starPicker" aria-label="Choose rating">
-          ${[1,2,3,4,5].map(n => `<button type="button" class="star-pick" data-star="${n}" aria-label="${n} star${n>1?'s':''}">⭐</button>`).join('')}
+          ${[1, 2, 3, 4, 5].map(n => `<button type="button" class="star-pick" data-star="${n}" aria-label="${n} star${n > 1 ? 's' : ''}">★</button>`).join('')}
         </div>
         <input type="hidden" name="rating" id="reviewRating" value="5" />
         <div class="review-form-row">
           <input type="text" name="comment" class="input" id="reviewComment" placeholder="Share your experience..." maxlength="1000" required />
-          <button type="submit" class="btn btn-primary" id="reviewSubmitBtn">Post</button>
+          <button type="submit" class="btn btn-dark" id="reviewSubmitBtn">Post</button>
         </div>
         <div class="form-feedback" id="reviewFeedback" aria-live="polite"></div>
       </form>
@@ -1182,7 +1113,8 @@
         if (!id || id.startsWith('base_')) return;
         try {
           const data = await api(`/api/reviews/${encodeURIComponent(id)}/helpful`, { method: 'POST', body: {} });
-          btn.querySelector('span').textContent = `Helpful (${data.helpful_count})`;
+          const span = btn.querySelector('span');
+          if (span) span.textContent = `Helpful (${data.helpful_count})`;
           btn.classList.add('voted');
         } catch (err) {
           showToast(err.message || 'Could not record vote.', 'error');
@@ -1219,27 +1151,26 @@
       btn.textContent = 'Post';
     }
   }
+
   // ----------------------------- Click tracking & recent -----------------------------
   async function trackLaunch(toolId) {
     const tool = state.tools.find(t => t.id === toolId);
-    if (tool) tool.clicks = Number(tool.clicks || 0) + 1; // optimistic
+    if (tool) tool.clicks = Number(tool.clicks || 0) + 1;
     try {
       const data = await api(`/api/tools/${encodeURIComponent(toolId)}/click`, { method: 'POST', body: {} });
       if (tool && data && typeof data.clicks === 'number') tool.clicks = data.clicks;
-    } catch {
-      // ignore tracking errors
-    }
+    } catch { /* ignore tracking errors */ }
   }
 
   function loadRecent() {
     try {
-      const raw = localStorage.getItem(RECENT_KEY);
+      const raw = readStore(RECENT_KEY, 'tf_recent_tools');
       const arr = raw ? JSON.parse(raw) : [];
       state.recent = Array.isArray(arr) ? arr.filter(Boolean) : [];
     } catch { state.recent = []; }
   }
   function saveRecent() {
-    try { localStorage.setItem(RECENT_KEY, JSON.stringify(state.recent.slice(0, 10))); } catch {}
+    writeStore(RECENT_KEY, JSON.stringify(state.recent.slice(0, 10)));
   }
   function addRecent(toolId) {
     state.recent = [toolId, ...state.recent.filter(id => id !== toolId)].slice(0, 10);
@@ -1255,6 +1186,7 @@
   function renderRecent() {
     const section = $('recentlySection');
     const rail = $('recentRail');
+    if (!section || !rail) return;
     const items = state.recent.map(id => state.tools.find(t => t.id === id)).filter(Boolean);
     if (!items.length) {
       section.style.display = 'none';
@@ -1263,37 +1195,17 @@
     }
     section.style.display = 'block';
     rail.innerHTML = items.map(tool => `
-      <article class="recent-card glass-card spotlight-card" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)}">
+      <article class="recent-card" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)}">
         ${iconMarkup(tool, 'recent-icon')}
         <div class="recent-info">
           <div class="recent-name">${escapeHtml(tool.name)}</div>
           <div class="recent-meta">${escapeHtml(tool.category)}</div>
         </div>
-        <span class="arrow-link" aria-hidden="true" style="margin-left:auto;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
+        <span class="circle-arrow small" aria-hidden="true">↗</span>
       </article>
     `).join('');
     attachLogoFallbacks(rail);
     bindToolCards(rail);
-  }
-
-  // Hover feedback is pure CSS under @media (hover: hover). No JS pointer loops.
-
-  // ----------------------------- Performance mode -----------------------------
-  // Detected once at startup. The status badge is static READY: no sampling
-  // loops, no animation frames, and no scroll listeners.
-  const PERF_KEY = 'tf_perf_mode';
-  function getPerfMode() { try { return localStorage.getItem(PERF_KEY) || 'auto'; } catch { return 'auto'; } }
-  function applyPerfMode() {
-    const mode = getPerfMode();
-    const root = document.documentElement;
-    const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    const small = window.innerWidth <= 860;
-    const lowMemory = navigator.deviceMemory && navigator.deviceMemory <= 4;
-    const lite = mode === 'smooth' ||
-      (mode !== 'quality' && (prefersReduced || (coarse && small) || lowMemory));
-    root.classList.toggle('perf-lite', lite);
-    root.dataset.perfMode = mode;
   }
 
   // ----------------------------- Submit tool -----------------------------
@@ -1335,9 +1247,7 @@
     const header = $('siteHeader');
     const backToTop = $('backToTop');
 
-    // Two 1px sentinels replace scroll listeners entirely: state flips only
-    // when a sentinel crosses the viewport edge.
-    if ('IntersectionObserver' in window) {
+    if ('IntersectionObserver' in window && header && backToTop) {
       const io = new IntersectionObserver((entries) => {
         entries.forEach((entry) => {
           const passed = !entry.isIntersecting && entry.boundingClientRect.top < 0;
@@ -1353,19 +1263,20 @@
         document.body.appendChild(s);
         io.observe(s);
       });
-    } else {
+    } else if (header && backToTop) {
       header.classList.add('scrolled');
       backToTop.classList.add('show');
     }
 
-    // mobile nav
     const toggle = $('mobileNavToggle');
     const nav = $('mainNav');
-    toggle.addEventListener('click', () => {
-      const open = nav.classList.toggle('open');
-      toggle.setAttribute('aria-expanded', String(open));
-    });
-    // Smooth scrolling is requested per-link; html scroll-behavior stays auto.
+    if (toggle && nav) {
+      toggle.addEventListener('click', () => {
+        const open = nav.classList.toggle('open');
+        toggle.setAttribute('aria-expanded', String(open));
+      });
+    }
+
     qsa('[data-scroll]').forEach(link => {
       link.addEventListener('click', (e) => {
         const id = link.dataset.scroll;
@@ -1373,36 +1284,35 @@
         if (el) {
           e.preventDefault();
           el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          nav.classList.remove('open');
-          toggle.setAttribute('aria-expanded', 'false');
+          if (nav) nav.classList.remove('open');
+          if (toggle) toggle.setAttribute('aria-expanded', 'false');
         }
       });
     });
 
-    // active nav on scroll
     const sections = ['home', 'top-apps', 'directory', 'submit', 'faq'];
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach(entry => {
-        if (entry.isIntersecting) {
-          qsa('.nav-link[data-scroll]').forEach(a => a.classList.toggle('active', a.dataset.scroll === entry.target.id));
-        }
-      });
-    }, { rootMargin: '-30% 0px -55% 0px', threshold: 0 });
-    sections.forEach(id => { const el = document.getElementById(id); if (el) observer.observe(el); });
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) {
+            qsa('.nav-link[data-scroll]').forEach(a => a.classList.toggle('active', a.dataset.scroll === entry.target.id));
+          }
+        });
+      }, { rootMargin: '-30% 0px -55% 0px', threshold: 0 });
+      sections.forEach(id => { const el = document.getElementById(id); if (el) observer.observe(el); });
+    }
   }
 
   function initControls() {
-    // search
     const search = $('searchInput');
-    search.addEventListener('input', debounce((e) => setSearch(e.target.value), 180));
+    if (search) search.addEventListener('input', debounce((e) => setSearch(e.target.value), 180));
 
-    // keyboard shortcuts
     window.addEventListener('keydown', (e) => {
-      if (e.key === '/' && !isFormField(document.activeElement)) {
+      if (e.key === '/' && !isFormField(document.activeElement) && search) {
         e.preventDefault();
         search.focus();
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && search) {
         e.preventDefault();
         search.focus();
         search.select();
@@ -1410,24 +1320,20 @@
       if (e.key === 'Escape') {
         if ($('appModal').classList.contains('open')) closeAppModal();
         if ($('authModal').classList.contains('open')) closeAuthModal();
-        if (document.activeElement === search) { search.blur(); }
+        if (document.activeElement === search) search.blur();
       }
     });
 
-    // sort
-    $('sortSelect').addEventListener('change', (e) => setSort(e.target.value));
+    if ($('sortSelect')) $('sortSelect').addEventListener('change', (e) => setSort(e.target.value));
+    if ($('gridViewBtn')) $('gridViewBtn').addEventListener('click', () => setView('grid'));
+    if ($('listViewBtn')) $('listViewBtn').addEventListener('click', () => setView('list'));
 
-    // view toggle
-    $('gridViewBtn').addEventListener('click', () => setView('grid'));
-    $('listViewBtn').addEventListener('click', () => setView('list'));
-
-    // quick filters
-    $('filterTop').addEventListener('click', () => setQuick('top'));
-    $('filterNew').addEventListener('click', () => setQuick('new'));
-    $('filterPinned').addEventListener('click', () => {
+    if ($('filterTop')) $('filterTop').addEventListener('click', () => setQuick('top'));
+    if ($('filterNew')) $('filterNew').addEventListener('click', () => setQuick('new'));
+    if ($('filterPinned')) $('filterPinned').addEventListener('click', () => {
       if (state.quick === 'pinned') { setQuick(''); return; }
       state.quick = 'pinned';
-      state.visibleCount = (typeof INITIAL_VISIBLE !== 'undefined' ? INITIAL_VISIBLE : 12);
+      resetVisible();
       applyFilters();
       renderQuickFilters();
       renderActiveFilters();
@@ -1435,29 +1341,21 @@
       syncUrlState();
     });
 
-    // load more
-    $('btnLoadMore').addEventListener('click', () => {
+    if ($('btnLoadMore')) $('btnLoadMore').addEventListener('click', () => {
       state.visibleCount += 12;
       renderTools();
     });
 
-    // clear filters
-    $('btnClearFilters').addEventListener('click', clearAllFilters);
+    if ($('btnClearFilters')) $('btnClearFilters').addEventListener('click', clearAllFilters);
 
-    // top rail nav
-    $('topPrev').addEventListener('click', () => $('topAppsRail').scrollBy({ left: -340, behavior: 'smooth' }));
-    $('topNext').addEventListener('click', () => $('topAppsRail').scrollBy({ left: 340, behavior: 'smooth' }));
+    if ($('topPrev')) $('topPrev').addEventListener('click', () => $('topAppsRail').scrollBy({ left: -340, behavior: 'smooth' }));
+    if ($('topNext')) $('topNext').addEventListener('click', () => $('topAppsRail').scrollBy({ left: 340, behavior: 'smooth' }));
 
-    // back to top
-    $('backToTop').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+    if ($('backToTop')) $('backToTop').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+    if ($('btnClearRecent')) $('btnClearRecent').addEventListener('click', clearRecent);
 
-    // recent clear
-    $('btnClearRecent').addEventListener('click', clearRecent);
-
-
-    // footer auth links
-    $('footerSignIn').addEventListener('click', () => openAuthModal('login'));
-    $('footerJoin').addEventListener('click', () => openAuthModal('register'));
+    if ($('footerSignIn')) $('footerSignIn').addEventListener('click', () => openAuthModal('login'));
+    if ($('footerJoin')) $('footerJoin').addEventListener('click', () => openAuthModal('register'));
   }
 
   function isFormField(el) {
@@ -1470,48 +1368,32 @@
 
   function setView(view) {
     state.view = view;
-    localStorage.setItem(VIEW_KEY, view);
-    $('gridViewBtn').classList.toggle('active', view === 'grid');
-    $('listViewBtn').classList.toggle('active', view === 'list');
-    $('gridViewBtn').setAttribute('aria-pressed', String(view === 'grid'));
-    $('listViewBtn').setAttribute('aria-pressed', String(view === 'list'));
-    $('toolsGrid').classList.toggle('list-view', view === 'list');
+    writeStore(VIEW_KEY, view);
+    if ($('gridViewBtn')) {
+      $('gridViewBtn').classList.toggle('active', view === 'grid');
+      $('gridViewBtn').setAttribute('aria-pressed', String(view === 'grid'));
+    }
+    if ($('listViewBtn')) {
+      $('listViewBtn').classList.toggle('active', view === 'list');
+      $('listViewBtn').setAttribute('aria-pressed', String(view === 'list'));
+    }
+    if ($('toolsGrid')) $('toolsGrid').classList.toggle('list-view', view === 'list');
   }
 
   function initModals() {
-    // app modal
-    $('appModalClose').addEventListener('click', closeAppModal);
-    $('appModal').addEventListener('click', (e) => { if (e.target === $('appModal')) closeAppModal(); });
+    if ($('appModalClose')) $('appModalClose').addEventListener('click', closeAppModal);
+    if ($('appModal')) $('appModal').addEventListener('click', (e) => { if (e.target === $('appModal')) closeAppModal(); });
 
-    // auth modal
-    $('authModalClose').addEventListener('click', closeAuthModal);
-    $('authModal').addEventListener('click', (e) => { if (e.target === $('authModal')) closeAuthModal(); });
-    $('authTabLogin').addEventListener('click', () => switchAuthTab('login'));
-    $('authTabRegister').addEventListener('click', () => switchAuthTab('register'));
-    $('loginForm').addEventListener('submit', handleLogin);
-    $('registerForm').addEventListener('submit', handleRegister);
+    if ($('authModalClose')) $('authModalClose').addEventListener('click', closeAuthModal);
+    if ($('authModal')) $('authModal').addEventListener('click', (e) => { if (e.target === $('authModal')) closeAuthModal(); });
+    if ($('authTabLogin')) $('authTabLogin').addEventListener('click', () => switchAuthTab('login'));
+    if ($('authTabRegister')) $('authTabRegister').addEventListener('click', () => switchAuthTab('register'));
+    if ($('loginForm')) $('loginForm').addEventListener('submit', handleLogin);
+    if ($('registerForm')) $('registerForm').addEventListener('submit', handleRegister);
   }
 
   function initSubmitForm() {
-    $('submitToolForm').addEventListener('submit', handleSubmitTool);
-  }
-
-  function initStars() {
-    // static stars decoration container if any
-  }
-
-  function initHeroStars() {
-    // Starfield is now a static CSS radial-gradient (zero DOM nodes, zero animation cost).
-  }
-
-  // Pause hero float animations once the hero leaves the viewport.
-  function initHeroVisibility() {
-    const hero = $('heroSection');
-    if (!hero || !('IntersectionObserver' in window)) return;
-    const io = new IntersectionObserver((entries) => {
-      document.body.classList.toggle('hero-offscreen', !entries[0].isIntersecting);
-    }, { rootMargin: '0px 0px -15% 0px', threshold: 0 });
-    io.observe(hero);
+    if ($('submitToolForm')) $('submitToolForm').addEventListener('submit', handleSubmitTool);
   }
 
   function setFooterYear() {
@@ -1522,22 +1404,16 @@
   // ----------------------------- Init -----------------------------
   async function init() {
     setFooterYear();
-    initHeroStars();
-    initHeroVisibility();
     initHeader();
     initControls();
     initModals();
     initSubmitForm();
-    applyPerfMode();
     loadRecent();
 
-    // restore view
-    const savedView = localStorage.getItem(VIEW_KEY);
+    const savedView = readStore(VIEW_KEY, 'tf_view_mode');
     if (savedView === 'list' || savedView === 'grid') setView(savedView);
 
     loadUrlState();
-
-    // auth first (so pins can be loaded)
     loadGuestPins();
     await loadMe();
 
@@ -1545,17 +1421,19 @@
       await loadTools();
     } catch (err) {
       console.error('Failed to load tools:', err);
-      $('toolsGrid').innerHTML = `
-        <div class="glass-card" style="padding:28px; grid-column:1/-1;">
-          <h3 style="margin-bottom:8px; font-family:var(--font-display);">Could not load tools</h3>
-          <p class="muted">Please make sure the server is running and try refreshing the page.</p>
-        </div>
-      `;
+      const grid = $('toolsGrid');
+      if (grid) {
+        grid.innerHTML = `
+          <div class="error-card">
+            <h3>Could not load tools</h3>
+            <p class="muted">Please make sure the server is running and try refreshing the page.</p>
+          </div>
+        `;
+      }
     }
 
-    // If URL had a search/category, reflect them
-    $('searchInput').value = state.search;
-    $('sortSelect').value = state.sort;
+    if ($('searchInput')) $('searchInput').value = state.search;
+    if ($('sortSelect')) $('sortSelect').value = state.sort;
     applyFilters();
     renderAll();
   }

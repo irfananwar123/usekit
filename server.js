@@ -853,6 +853,8 @@ function renderToolPage(tool, baseUrl) {
   const pageUrl = `${baseUrl}/tool/${encodeURIComponent(tool.slug)}`;
   const logo = tool.logo || `${baseUrl}/favicon.svg`;
   const tags = Array.isArray(tool.tags) ? tool.tags : [];
+  const letter = escapeHtml((tool.name || '?').slice(0, 1).toUpperCase());
+  const domain = getDomain(tool.url);
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebApplication',
@@ -864,7 +866,7 @@ function renderToolPage(tool, baseUrl) {
     image: logo,
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }
   };
-  const tagChips = tags.map(t => `<span class="chip">${escapeHtml(t)}</span>`).join('');
+  const tagChips = tags.map(t => `<span class="tool-tag">#${escapeHtml(t)}</span>`).join('');
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -886,17 +888,27 @@ function renderToolPage(tool, baseUrl) {
   <meta name="twitter:image" content="${escapeHtml(logo)}" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css" />
   <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>
 </head>
 <body class="tool-page-body">
-  <div class="page-bg"><div class="beam beam-a"></div><div class="beam beam-b"></div><div class="grid-overlay"></div></div>
-  <header class="site-header" style="position:sticky;top:0;">
+  <div class="page-bg" aria-hidden="true">
+    <div class="page-glow page-glow-a"></div>
+    <div class="page-glow page-glow-b"></div>
+    <div class="page-grid"></div>
+  </div>
+  <header class="site-header scrolled">
     <div class="container nav-wrap">
       <a class="brand" href="/" aria-label="UseKit home">
-        <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 16.9 6.2 20l1.1-6.6L2.6 8.8l6.5-.9L12 2z" fill="url(#g)"/><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#7DD3FC"/><stop offset="100%" stop-color="#1D6BFF"/></linearGradient></defs></svg></span>
-        <span class="brand-name">Use<span class="brand-accent">Kit</span></span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <rect x="2.5" y="2.5" width="19" height="19" rx="6" fill="#0B0F19"/>
+            <path d="M7.5 8.2v4.4a4.5 4.5 0 0 0 9 0V8.2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="16.6" cy="7.4" r="1.4" fill="#2563EB"/>
+          </svg>
+        </span>
+        <span class="brand-name">UseKit</span>
       </a>
       <nav class="nav-links">
         <a href="/">Home</a>
@@ -904,40 +916,45 @@ function renderToolPage(tool, baseUrl) {
         <a href="/#directory">Directory</a>
       </nav>
       <div class="nav-actions">
-        <a class="btn btn-primary btn-small" href="/">Explore Store</a>
+        <a class="btn btn-dark btn-small" href="/">Explore Store</a>
       </div>
     </div>
   </header>
   <main class="tool-detail-main">
     <div class="container">
       <a class="back-link" href="/#directory">← Back to directory</a>
-      <div class="tool-detail-card glass-card">
+      <div class="tool-detail-card">
         <div class="tool-detail-top">
           <div class="tool-detail-icon" id="detailIcon">
             <img src="${escapeHtml(logo)}" alt="${escapeHtml(tool.name)} logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
-            <span class="logo-fallback" style="display:none;">${escapeHtml((tool.name||'?').slice(0,1).toUpperCase())}</span>
+            <span class="tool-icon-fallback" style="display:none;">${letter}</span>
           </div>
           <div class="tool-detail-meta">
-            <div class="eyebrow-row"><span class="eyebrow">WEB TOOL</span>${tool.featured ? '<span class="pill pill-gold">FEATURED</span>' : ''}${tool.is_new ? '<span class="pill pill-cyan">NEW</span>' : ''}</div>
+            <div class="eyebrow-row">
+              <span class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Web tool</span>
+              <span class="pill pill-blue">${escapeHtml(tool.category || 'Other')}</span>
+              ${tool.featured ? '<span class="pill pill-gold">Featured</span>' : ''}
+              ${tool.is_new ? '<span class="pill pill-cyan">New</span>' : ''}
+            </div>
             <h1 class="tool-detail-title">${escapeHtml(tool.name)}</h1>
             <p class="tool-detail-desc">${escapeHtml(tool.description || '')}</p>
             <div class="tool-detail-tags">${tagChips}</div>
             <div class="tool-detail-stats">
-              <span class="stat-chip"><span class="stat-label">Category</span> ${escapeHtml(tool.category || 'Other')}</span>
-              <span class="stat-chip"><span class="stat-label">Clicks</span> ${Number(tool.clicks || 0).toLocaleString()}</span>
+              <span class="stat-chip"><span class="stat-label">Website</span> ${escapeHtml(domain)}</span>
+              <span class="stat-chip"><span class="stat-label">Launches</span> ${Number(tool.clicks || 0).toLocaleString()}</span>
               <span class="stat-chip"><span class="stat-label">Platform</span> Web</span>
             </div>
           </div>
           <div class="tool-detail-cta">
-            <a class="btn btn-primary btn-launch" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" id="launchBtn" data-tool-id="${escapeHtml(tool.id)}">Launch Tool <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 17L17 7M7 7h10v10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></a>
+            <a class="btn btn-dark btn-launch" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" id="launchBtn" data-tool-id="${escapeHtml(tool.id)}">Launch tool <span aria-hidden="true">↗</span></a>
             <p class="muted small">Opens in a new tab. Free to use.</p>
           </div>
         </div>
       </div>
-      <div class="tool-detail-note glass-card">
+      <div class="tool-detail-note">
         <h2>About this tool</h2>
         <p>${escapeHtml(tool.description || 'No description provided yet.')}</p>
-        <p class="muted">Listed on <a href="/" class="inline-link">UseKit</a>, the play store for web tools. Discover more in the <a class="inline-link" href="/?category=${encodeURIComponent(tool.category || '')}">${escapeHtml(tool.category || 'directory')}</a> category.</p>
+        <p class="muted">Listed on <a href="/" class="inline-link">UseKit</a>, the calm home for web tools. Discover more in the <a class="inline-link" href="/?category=${encodeURIComponent(tool.category || '')}">${escapeHtml(tool.category || 'directory')}</a> category.</p>
       </div>
     </div>
   </main>

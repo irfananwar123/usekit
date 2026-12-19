@@ -12,7 +12,7 @@
 (function () {
   'use strict';
 
-  // TODO: Replace with your real Render Web Service URL before uploading to InfinityFree.
+  // Same-origin for local/dev; Render URL for deployed frontend.
   var RENDER_API_BASE_URL = 'https://usekit.onrender.com';
 
   var host = String((window.location && window.location.hostname) || '').toLowerCase();

@@ -106,11 +106,12 @@
     }
     if (state.user.role !== 'admin') {
       document.body.innerHTML = `
-        <div style="min-height:100vh;display:grid;place-items:center;padding:24px;color:#EEF4FF;font-family:Inter,sans-serif;background:#030611;">
-          <div style="max-width:520px;text-align:center;">
-            <h1 style="font-family:'Plus Jakarta Sans',sans-serif;font-size:2rem;margin-bottom:10px;">Access denied</h1>
-            <p style="color:#A8B9D6;line-height:1.8;margin-bottom:18px;">This page is for admins only. You are signed in as ${escapeHtml(state.user.email)}.</p>
-            <a href="/" style="display:inline-flex;align-items:center;gap:8px;padding:12px 18px;border-radius:12px;background:#1D6BFF;color:white;text-decoration:none;font-weight:700;">Go to store</a>
+        <div class="access-denied">
+          <div class="access-denied-card">
+            <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Restricted area</p>
+            <h1>Access denied</h1>
+            <p>This page is for admins only. You are signed in as ${escapeHtml(state.user.email)}.</p>
+            <a class="btn btn-dark" href="/">Go to store</a>
           </div>
         </div>`;
       return false;
@@ -336,13 +337,13 @@
     tbody.innerHTML = state.users.map(u => `
       <tr>
         <td>
-          <div style="display:flex; align-items:center; gap:10px;">
-            <span class="user-avatar" style="width:28px;height:28px;font-size:0.62rem;">${escapeHtml((u.name||u.email||'U').charAt(0).toUpperCase())}</span>
-            <span style="color:#EEF5FF; font-weight:600;">${escapeHtml(u.name || '')}</span>
+          <div class="table-user">
+            <span class="user-avatar">${escapeHtml((u.name||u.email||'U').charAt(0).toUpperCase())}</span>
+            <span class="table-user-name">${escapeHtml(u.name || '')}</span>
           </div>
         </td>
         <td>${escapeHtml(u.email || '')}</td>
-        <td><span class="status-pill ${u.role === 'admin' ? 'status-approved' : 'status-pending'}">${escapeHtml(u.role || 'user')}</span></td>
+        <td><span class="status-pill ${u.role === 'admin' ? 'status-approved' : 'status-neutral'}">${escapeHtml(u.role || 'user')}</span></td>
         <td>${fmtDate(u.created_at)}</td>
       </tr>
     `).join('');
@@ -356,10 +357,10 @@
     }
     tbody.innerHTML = state.reviews.slice(0, 50).map(r => `
       <tr>
-        <td style="color:#EEF5FF; font-weight:600;">${escapeHtml(r.tool_name || '')}</td>
+        <td class="table-strong">${escapeHtml(r.tool_name || '')}</td>
         <td>${escapeHtml(r.user_name || '')}</td>
-        <td><span style="color:#F6C76E; font-family:var(--font-mono);">${'⭐'.repeat(Number(r.rating||0))}</span> <span class="muted" style="font-size:0.74rem;">${Number(r.rating||0)}/5</span></td>
-        <td style="max-width:320px;"><div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:320px;" title="${escapeHtml(r.comment||'')}">${escapeHtml(r.comment || '')}</div></td>
+        <td class="table-nowrap"><span class="admin-review-stars">${'★'.repeat(Number(r.rating||0))}</span> <span class="muted small">${Number(r.rating||0)}/5</span></td>
+        <td><div class="table-clamp" title="${escapeHtml(r.comment||'')}">${escapeHtml(r.comment || '')}</div></td>
         <td><button class="btn-xs btn-xs-danger" data-delete-review="${escapeHtml(r.id)}">Delete</button></td>
       </tr>
     `).join('');
@@ -468,7 +469,7 @@
       fail('Bulk delete failed', err);
       showToast('Bulk delete failed: ' + (err.message || 'Unknown error'), 'error');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Delete selected'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Delete Selected'; }
     }
   }
 
@@ -488,7 +489,7 @@
       fail('Clear all failed', err);
       showToast('Clear all failed: ' + (err.message || 'Unknown error'), 'error');
     } finally {
-      if (btn) { btn.disabled = false; btn.textContent = 'Clear all starter tools'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Clear Starter Tools'; }
     }
   }
 
