@@ -12,24 +12,33 @@ jobs:
     permissions:
       contents: read
     steps:
-      # Step 1: Checkout the repository
-      - uses: actions/checkout@v4
+      # Step 1: Checkout the repository (v5 runs on the current Node runtime)
+      - uses: actions/checkout@v5
 
-      # Step 2: FTP deploy to InfinityFree using SamKirkland's verified action
+      # Step 2: Deploy with lftp - it retries and survives InfinityFree drops
+      # (the FTP server sometimes sends FIN on long-lived connections).
+      - name: Install lftp
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
+
       - name: FTP Deploy to InfinityFree
-        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
-        with:
-          server: ftpupload.net
-          username: ${{ secrets.FTP_USERNAME }}
-          password: ${{ secrets.FTP_PASSWORD }}
-          port: 21
-          protocol: ftp
-          security: loose
-          timeout: 180000
-          local-dir: ./public/
-          server-dir: ${{ vars.FTP_SERVER_DIR || '/htdocs/' }}
-          dangerous-clean-slate: false
-          log-level: standard
+        env:
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_SERVER_DIR: ${{ vars.FTP_SERVER_DIR || '/htdocs/' }}
+        run: |
+          set -euo pipefail
+          lftp -u "$FTP_USERNAME","$FTP_PASSWORD" ftpupload.net -e "
+            set ftp:ssl-allow no;
+            set ftp:passive-mode true;
+            set net:timeout 30;
+            set net:max-retries 5;
+            set net:reconnect-interval-base 5;
+            set net:reconnect-interval-max 30;
+            set mirror:parallel-transfer-count 1;
+            set dns:cache-enable true;
+            mirror -R --parallel=1 --no-perms --verbose ./public/ $FTP_SERVER_DIR;
+            bye"
+
       - name: Verify deployment
         run: |
           echo "Deployment complete."
