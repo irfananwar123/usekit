@@ -197,24 +197,35 @@
     <!-- OFFICIAL MY TOOLS SHOWCASE -->
     <section class="section official-tools-section" id="official-tools" aria-label="My Tools built by UseKit">
       <div class="container">
-        <div class="section-head section-head-row">
-          <div>
-            <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>My Tools</p>
-            <h2 class="section-title">Built by UseKit — <span class="accent-word">Our Official Tools</span></h2>
-            <p class="section-sub">Made by the UseKit team and marked Official. Everyone can launch them, no account needed.</p>
+        <div class="official-shell">
+          <div class="official-head">
+            <div class="official-head-copy">
+              <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>My Tools · Official</p>
+              <h2 class="section-title">Built by UseKit — <span class="accent-word">Our Official Tools</span></h2>
+              <p class="section-sub">Hand-built by the UseKit team. Every visitor can launch them - no account needed.</p>
+            </div>
+            <div class="official-head-side">
+              <span class="official-count-chip"><span id="officialToolsCount">0</span> official tools</span>
+              <a class="btn btn-soft btn-small" href="/my-tools" id="officialViewAll">View all <span aria-hidden="true">→</span></a>
+              <div class="official-nav-btns">
+                <button class="icon-btn" id="officialPrev" aria-label="Scroll official tools left">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M15 19l-7-7 7-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
+                <button class="icon-btn" id="officialNext" aria-label="Scroll official tools right">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                </button>
+              </div>
+            </div>
           </div>
-          <div class="section-head-actions">
-            <button class="icon-btn" id="officialPrev" aria-label="Scroll official tools left">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M15 19l-7-7 7-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            </button>
-            <button class="icon-btn" id="officialNext" aria-label="Scroll official tools right">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            </button>
+          <div class="official-layout">
+            <div class="official-spotlight" id="officialSpotlight"></div>
+            <div class="official-rail-wrap">
+              <div class="official-rail" id="officialToolsRail" aria-label="Official UseKit tools"></div>
+            </div>
           </div>
-        </div>
-        <div class="official-rail" id="officialToolsRail" aria-label="Official UseKit tools"></div>
-        <div class="stacks-empty" id="officialToolsEmpty" hidden>
-          <p class="muted">No official tools published yet. Admins can mark tools as “My Tool” from the dashboard.</p>
+          <div class="stacks-empty" id="officialToolsEmpty" hidden>
+            <p class="muted">No official tools published yet. Admins can mark tools as “My Tool” from the dashboard.</p>
+          </div>
         </div>
       </div>
     </section>
@@ -357,6 +368,17 @@
 
         <div class="tag-bar" id="tagBar" aria-label="Popular tags"></div>
         <div class="active-filters" id="activeFilters" aria-live="polite"></div>
+
+        <div class="official-tab-banner" id="officialTabBanner" hidden>
+          <div class="official-tab-copy">
+            <span class="official-tab-seal" aria-hidden="true">✦</span>
+            <div class="official-tab-text">
+              <strong>My Tools - built by UseKit</strong>
+              <span>Official browser tools, free to launch. <a href="/my-tools">Open the full page →</a></span>
+            </div>
+          </div>
+          <button class="btn btn-soft btn-small" id="officialTabClear" type="button">Show all tools</button>
+        </div>
 
         <!-- RECENTLY OPENED QUICK BAR -->
         <section class="recently-bar" id="recentlySection" style="display:none;" aria-label="Recently opened">

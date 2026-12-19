@@ -900,19 +900,61 @@
     renderOfficialTools();
   }
 
+  function officialBadgeHtml() {
+    return `<span class="official-badge"><span class="official-badge-star" aria-hidden="true">✦</span>Official</span>`;
+  }
+
+  function officialTrustChips(tool) {
+    const chips = [];
+    chips.push(`<span class="trust-badge pricing-${pricingClass(tool)}">${pricingClass(tool) === 'free' ? 'Free Forever' : escapeHtml(pricingLabel(tool))}</span>`);
+    if (tool.no_login) chips.push('<span class="trust-badge no-login">No Signup Needed</span>');
+    if (tool.open_source) chips.push('<span class="trust-badge open-source">Open Source</span>');
+    return `<div class="official-trust">${chips.slice(0, 3).join('')}</div>`;
+  }
+
   function officialToolCardHtml(tool) {
+    const r = ratingForTool(tool);
     return `
       <article class="official-tool-card" data-official-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)}">
         <div class="official-card-top">
           ${iconMarkup(tool, 'app-icon official-icon')}
-          <span class="official-badge">Official</span>
+          ${officialBadgeHtml()}
         </div>
         <div class="official-name">${escapeHtml(tool.name)}</div>
-        <div class="official-cat">${escapeHtml(tool.category || 'Other')}</div>
+        <div class="official-meta-line">
+          <span class="official-cat">${escapeHtml(tool.category || 'Other')}</span>
+          <span class="official-rating"><span class="star" aria-hidden="true">★</span>${r.avg.toFixed(1)}</span>
+        </div>
         <p class="official-desc">${escapeHtml((tool.description || '').slice(0, 110))}</p>
+        ${officialTrustChips(tool)}
         <div class="official-actions">
           <button class="btn-xs btn-xs-ghost" data-official-open="${escapeHtml(tool.id)}" type="button">Details</button>
-          <a class="btn-xs btn-xs-primary" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-official-launch="${escapeHtml(tool.id)}">Open ↗</a>
+          <a class="btn-xs btn-xs-primary" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-official-launch="${escapeHtml(tool.id)}">Launch ↗</a>
+        </div>
+      </article>
+    `;
+  }
+
+  function officialSpotlightHtml(tool) {
+    const r = ratingForTool(tool);
+    const speed = uptimeHtml(tool, false);
+    return `
+      <article class="official-spotlight-card" data-official-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)}">
+        <div class="official-spotlight-top">
+          ${iconMarkup(tool, 'app-icon official-spotlight-icon')}
+          ${officialBadgeHtml()}
+        </div>
+        <span class="official-spotlight-kicker">Official spotlight · ${escapeHtml(tool.category || 'Other')}</span>
+        <h3 class="official-spotlight-name">${escapeHtml(tool.name)}</h3>
+        <p class="official-spotlight-desc">${escapeHtml(tool.description || '')}</p>
+        <div class="official-spotlight-meta">
+          <span class="rating-line"><span class="star" aria-hidden="true">★</span>${r.avg.toFixed(1)} <span class="muted">(${formatNumber(r.count)})</span></span>
+          <span class="muted">${formatCompact(weeklyUsersFor(tool, r))} weekly users</span>
+          ${speed}
+        </div>
+        <div class="official-spotlight-actions">
+          <a class="btn btn-dark btn-small" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-official-launch="${escapeHtml(tool.id)}">Launch Official Tool <span aria-hidden="true">↗</span></a>
+          <button class="btn btn-soft btn-small" data-official-open="${escapeHtml(tool.id)}" type="button">View details</button>
         </div>
       </article>
     `;
@@ -920,17 +962,28 @@
 
   function renderOfficialTools() {
     const rail = $('officialToolsRail');
+    const spotlight = $('officialSpotlight');
     const empty = $('officialToolsEmpty');
+    const count = $('officialToolsCount');
     if (!rail) return;
+    if (count) count.textContent = String(state.officialTools.length);
     if (!state.officialTools.length) {
       rail.innerHTML = '';
+      if (spotlight) spotlight.innerHTML = '';
       if (empty) empty.hidden = false;
       return;
     }
     if (empty) empty.hidden = true;
-    rail.innerHTML = state.officialTools.map(officialToolCardHtml).join('');
-    attachLogoFallbacks(rail);
-    qsa('[data-official-id]', rail).forEach(card => {
+    const sorted = state.officialTools.slice().sort((a, b) =>
+      (Number(b.featured) - Number(a.featured)) || (b.trending_score - a.trending_score) || (b.clicks - a.clicks)
+    );
+    const hero = sorted[0];
+    const rest = sorted.slice(1);
+    if (spotlight) spotlight.innerHTML = officialSpotlightHtml(hero);
+    rail.innerHTML = (rest.length ? rest : sorted).map(officialToolCardHtml).join('');
+    const root = $('official-tools') || rail;
+    attachLogoFallbacks(root);
+    qsa('[data-official-id]', root).forEach(card => {
       const id = card.dataset.officialId;
       const open = () => openAppModal(id);
       card.addEventListener('click', (e) => {
@@ -943,7 +996,7 @@
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
       });
     });
-    qsa('[data-official-launch]', rail).forEach(a => a.addEventListener('click', () => {
+    qsa('[data-official-launch]', root).forEach(a => a.addEventListener('click', () => {
       trackLaunch(a.dataset.officialLaunch);
       addRecent(a.dataset.officialLaunch);
     }));
@@ -1377,6 +1430,8 @@
         btn.setAttribute('aria-pressed', String(active));
       }
     }
+    const banner = $('officialTabBanner');
+    if (banner) banner.hidden = state.quick !== 'my_tools';
   }
 
   function renderActiveFilters() {
@@ -2847,6 +2902,7 @@
 
     qsa('[data-goal]').forEach(btn => btn.addEventListener('click', () => applyGoal(btn.dataset.goal)));
     if ($('filterMyTools')) $('filterMyTools').addEventListener('click', () => setQuick('my_tools'));
+    if ($('officialTabClear')) $('officialTabClear').addEventListener('click', () => setQuick('my_tools'));
     if ($('exportPinsBtn')) $('exportPinsBtn').addEventListener('click', exportPinsAsBookmarks);
     if ($('officialPrev')) $('officialPrev').addEventListener('click', () => { if ($('officialToolsRail')) $('officialToolsRail').scrollBy({ left: -340, behavior: 'smooth' }); });
     if ($('officialNext')) $('officialNext').addEventListener('click', () => { if ($('officialToolsRail')) $('officialToolsRail').scrollBy({ left: 340, behavior: 'smooth' }); });
@@ -3344,6 +3400,8 @@
     // does not exist, so use the query-based fallback that index.html handles.
     const navMyTools = $('navMyTools');
     if (navMyTools && apiBase()) navMyTools.setAttribute('href', '/?view=my-tools');
+    const officialViewAll = $('officialViewAll');
+    if (officialViewAll && apiBase()) officialViewAll.setAttribute('href', '/?view=my-tools');
 
     // Clean path routes rendered by the server (SSR) and hydrated here.
     const cleanPath = location.pathname.replace(/\/+$/, '') || '/';
@@ -3366,6 +3424,7 @@
     await loadMyTools();
 
     const stacksPromise = loadStacks();
+    const officialPromise = loadOfficialTools();
     try {
       await loadTools();
     } catch (err) {
@@ -3381,7 +3440,7 @@
       }
     }
     await stacksPromise;
-    await loadOfficialTools();
+    await officialPromise;
 
     if ($('searchInput')) $('searchInput').value = state.search;
     if ($('sortSelect')) $('sortSelect').value = state.sort;

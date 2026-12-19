@@ -1679,7 +1679,8 @@ async function sendSsrIndex(req, res, opts = {}) {
       heroToolCount: all.length.toLocaleString('en-US'),
       resultsCount: String(list.length),
       metricTools: all.length.toLocaleString('en-US'),
-      metricCategories: String(new Set(all.map(t => t.category)).size)
+      metricCategories: String(new Set(all.map(t => t.category)).size),
+      officialToolsCount: String(all.filter(t => t.is_my_tool).length)
     };
     const html = seo.injectIndexHtml(fs.readFileSync(INDEX_HTML_PATH, 'utf8'), { seo: seoOut, toolsHtml, counts });
     res.type('html').send(html);
