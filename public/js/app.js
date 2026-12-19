@@ -32,6 +32,7 @@
     toolkitOwned: [],
     myTools: [],
     editingMyToolId: null,
+    myToolsError: '',
     requestedQueries: new Set(),
     deferredInstallPrompt: null,
     officialTools: [],
@@ -475,6 +476,16 @@
     const list = $('myToolsList');
     if (count) count.textContent = String(state.myTools.length);
     if (!signedIn || !list) return;
+    if (state.myToolsError) {
+      list.innerHTML = `
+        <div class="my-tools-empty">
+          <div class="my-tools-empty-icon" aria-hidden="true">!</div>
+          <h4>Could not load your tools</h4>
+          <p>${escapeHtml(state.myToolsError)}. Try refreshing, or log in again - some browsers block sign-in cookies between different domains.</p>
+        </div>
+      `;
+      return;
+    }
     if (!state.myTools.length) {
       list.innerHTML = `
         <div class="my-tools-empty">
@@ -492,6 +503,7 @@
   }
 
   async function loadMyTools() {
+    state.myToolsError = '';
     if (!state.user) {
       state.myTools = [];
       state.editingMyToolId = null;
@@ -505,6 +517,7 @@
     } catch (err) {
       console.error('Failed to load my tools:', err);
       state.myTools = [];
+      state.myToolsError = err.message || 'Request failed';
     }
     renderMyTools();
   }
@@ -3327,9 +3340,15 @@
     const toolkitUsername = toolkitMatch ? decodeURIComponent(toolkitMatch[1]) : '';
     if (toolkitUsername) document.body.classList.add('toolkit-view');
 
+    // On a static frontend (API hosted elsewhere) the clean /my-tools route
+    // does not exist, so use the query-based fallback that index.html handles.
+    const navMyTools = $('navMyTools');
+    if (navMyTools && apiBase()) navMyTools.setAttribute('href', '/?view=my-tools');
+
     // Clean path routes rendered by the server (SSR) and hydrated here.
     const cleanPath = location.pathname.replace(/\/+$/, '') || '/';
-    if (cleanPath === '/my-tools') {
+    const queryView = new URLSearchParams(location.search).get('view');
+    if (cleanPath === '/my-tools' || queryView === 'my-tools') {
       document.body.classList.add('my-tools-page');
       state.quick = 'my_tools';
     }
