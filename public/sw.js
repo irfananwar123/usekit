@@ -1,5 +1,8 @@
-/* UseKit service worker — network-first for pages/API, cache-first for static assets */
-const CACHE_NAME = 'usekit-shell-v1';
+/* UseKit service worker
+   - network-first for pages and API (fresh HTML on every visit)
+   - stale-while-revalidate for static code/icons (instant paint, updated in background)
+   Asset URLs carry a content hash (?v=...) so a deploy can never mix old CSS with new HTML. */
+const CACHE_NAME = 'usekit-shell-v2';
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -82,18 +85,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static code and icons.
+  // Stale-while-revalidate for static code and icons: instant from cache,
+  // refreshed in the background so the next load always has the latest build.
   if (isStaticAsset(url)) {
     event.respondWith(
       caches.match(request).then((cached) => {
-        if (cached) return cached;
-        return fetch(request).then((response) => {
-          if (response && response.ok) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
-          }
-          return response;
-        });
+        const network = fetch(request)
+          .then((response) => {
+            if (response && response.ok) {
+              const clone = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => {});
+            }
+            return response;
+          })
+          .catch(() => cached);
+        return cached || network;
       })
     );
   }

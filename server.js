@@ -62,6 +62,41 @@ const COOKIE_SAMESITE_RAW = String(process.env.COOKIE_SAME_SITE || (IS_PROD ? 'n
 const COOKIE_SAMESITE = ['lax', 'strict', 'none'].includes(COOKIE_SAMESITE_RAW) ? COOKIE_SAMESITE_RAW : 'lax';
 const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN ? String(process.env.COOKIE_DOMAIN).trim() : undefined;
 
+/* ----------------------------- Asset versioning ----------------------------- */
+// Content-hashed query strings keep HTML, CSS and JS in lock-step across deploys.
+// Combined with cache-first static caching this eliminates the "broken UI until
+// hard refresh" flash of stale styles.
+function contentHash(files) {
+  const h = crypto.createHash('sha256');
+  for (const f of files) {
+    try { h.update(fs.readFileSync(path.join(__dirname, 'public', f))); } catch { /* missing file is skipped */ }
+  }
+  return h.digest('hex').slice(0, 10);
+}
+const ASSET_VERSION = contentHash(['css/style.css', 'js/app.js', 'js/admin.js', 'js/reviews.js', 'js/config.js']);
+
+function versionAssets(html) {
+  return String(html || '')
+    .replace(/(\/css\/style\.css)(?!\?)/g, `$1?v=${ASSET_VERSION}`)
+    .replace(/(\/js\/(?:app|admin|reviews|config)\.js)(?!\?)/g, `$1?v=${ASSET_VERSION}`);
+}
+
+function readPublicHtml(file) {
+  return fs.readFileSync(path.join(__dirname, 'public', file), 'utf8');
+}
+
+function sendVersionedHtml(res, file, extraHead = '') {
+  try {
+    let html = versionAssets(readPublicHtml(file));
+    if (extraHead) html = html.replace(/<\/head>/i, `${extraHead}\n</head>`);
+    res.set('Cache-Control', 'no-cache');
+    res.type('html').send(html);
+  } catch (e) {
+    console.error('Static HTML error:', e);
+    res.sendFile(path.join(__dirname, 'public', file));
+  }
+}
+
 app.set('trust proxy', 1);
 app.use(cors(corsOptions));
 app.options('*', cors(corsOptions));
@@ -1677,7 +1712,8 @@ app.get('/tool/:slug', async (req, res, next) => {
     const tool = await db.getToolBySlug(req.params.slug);
     if (!tool || tool.status !== 'approved') return next();
     const base = getBaseUrl(req);
-    res.type('html').send(renderToolPage(tool, base));
+    res.set('Cache-Control', 'no-cache');
+    res.type('html').send(versionAssets(renderToolPage(tool, base)));
   } catch (e) {
     console.error('Tool page error:', e);
     next();
@@ -1736,10 +1772,11 @@ async function sendSsrIndex(req, res, opts = {}) {
       officialToolsCount: String(all.filter(t => t.is_my_tool).length)
     };
     const html = seo.injectIndexHtml(fs.readFileSync(INDEX_HTML_PATH, 'utf8'), { seo: seoOut, toolsHtml, counts });
-    res.type('html').send(html);
+    res.set('Cache-Control', 'no-cache');
+    res.type('html').send(versionAssets(html));
   } catch (e) {
     console.error('SSR page error:', e);
-    res.sendFile(INDEX_HTML_PATH);
+    sendVersionedHtml(res, 'index.html');
   }
 }
 
@@ -1785,6 +1822,9 @@ app.get('/category/:cat', (req, res) => {
   });
 });
 
+// Admin page: versioned assets so a deploy never mixes old CSS with new HTML.
+app.get('/admin', (req, res) => sendVersionedHtml(res, 'admin.html'));
+
 /* ----------------------------- Static + fallback ----------------------------- */
 
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -1793,19 +1833,9 @@ app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: IS_PROD ? '1h' : 0
 }));
 
-// Admin page guard (soft): serve the page; the page itself will call /api/auth/me and redirect if not admin.
-app.get('/admin', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'admin.html'));
-});
-
-// Root
-app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
-
 // Public user toolkit URLs (/u/:username) are rendered by the storefront app.
 app.get('/u/:username', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  sendVersionedHtml(res, 'index.html');
 });
 
 // 404 fallback for unknown API
@@ -1815,7 +1845,7 @@ app.use('/api', (req, res) => {
 
 // SPA-ish fallback
 app.get('*', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  sendVersionedHtml(res, 'index.html');
 });
 
 /* ----------------------------- Trending discovery scheduler ----------------------------- */
