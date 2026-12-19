@@ -12,6 +12,8 @@
     tools: [],
     users: [],
     reviews: [],
+    stacks: [],
+    requests: [],
     toolFilter: '',
     selectedIds: new Set()
   };
@@ -141,6 +143,19 @@
     state.tools = data.tools || [];
     renderPending();
     renderToolsTable();
+    renderStackToolPicker();
+  }
+
+  async function loadStacks() {
+    const data = await api('/api/stacks', { method: 'GET', headers: {} });
+    state.stacks = data.stacks || [];
+    renderAdminStacks();
+  }
+
+  async function loadRequests() {
+    const data = await api('/api/admin/requests', { method: 'GET', headers: {} });
+    state.requests = data.requests || [];
+    renderRequests();
   }
 
   async function loadUsers() {
@@ -156,7 +171,7 @@
   }
 
   async function refreshAll() {
-    await Promise.all([loadSummary(), loadTools(), loadUsers(), loadReviews()]);
+    await Promise.all([loadSummary(), loadTools(), loadUsers(), loadReviews(), loadStacks(), loadRequests()]);
   }
 
   // ----------------------------- Renderers -----------------------------
@@ -167,6 +182,24 @@
       return `<div class="table-tool-icon"><img src="${escapeHtml(logo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';"><span style="display:none;">${letter}</span></div>`;
     }
     return `<div class="table-tool-icon"><span>${letter}</span></div>`;
+  }
+
+  function healthPillHtml(t) {
+    const s = String(t.uptime_status || 'unknown');
+    const ms = Number(t.uptime_ms || 0);
+    if (s === 'online') return `<span class="uptime-pill online" title="Checked live">● Online${ms ? ` · ${ms}ms` : ''}</span>`;
+    if (s === 'slow') return `<span class="uptime-pill slow" title="Checked live">● Slow${ms ? ` · ${ms}ms` : ''}</span>`;
+    if (s === 'offline') return '<span class="uptime-pill offline" title="Checked live">● Offline</span>';
+    return '<span class="uptime-pill unknown">● Not checked</span>';
+  }
+
+  function trustSummaryHtml(t) {
+    const bits = [];
+    bits.push(t.pricing === 'free' ? 'Free' : t.pricing === 'paid' ? 'Paid' : 'Freemium');
+    if (t.no_login) bits.push('No login');
+    if (t.no_watermark) bits.push('No watermark');
+    if (t.open_source) bits.push('Open source');
+    return `<div class="table-trust">${bits.map(b => `<span class="trust-tag">${escapeHtml(b)}</span>`).join('')}</div>`;
   }
 
   function renderPending() {
@@ -236,13 +269,22 @@
           </div>
         </td>
         <td>${escapeHtml(t.category || 'Other')}</td>
-        <td><span class="status-pill ${t.status === 'approved' ? 'status-approved' : 'status-pending'}">${escapeHtml(t.status || 'unknown')}</span></td>
+        <td>
+          <div class="table-status-stack">
+            <span class="status-pill ${t.status === 'approved' ? 'status-approved' : 'status-pending'}">${escapeHtml(t.status || 'unknown')}</span>
+            ${healthPillHtml(t)}
+          </div>
+        </td>
         <td>${Number(t.clicks || 0).toLocaleString()}</td>
-        <td>${t.featured ? '<span class="mini-badge featured">FEATURED</span> ' : ''}${t.is_new ? '<span class="mini-badge new">NEW</span>' : ''}</td>
+        <td>
+          ${t.featured ? '<span class="mini-badge featured">FEATURED</span> ' : ''}${t.is_new ? '<span class="mini-badge new">NEW</span> ' : ''}
+          ${trustSummaryHtml(t)}
+        </td>
         <td>
           <div class="table-actions">
             <button class="btn-xs btn-xs-ghost" data-edit="${escapeHtml(t.id)}">Edit</button>
             <button class="btn-xs btn-xs-ghost" data-toggle-featured="${escapeHtml(t.id)}">${t.featured ? 'Unfeature' : 'Feature'}</button>
+            <button class="btn-xs btn-xs-ghost" data-health="${escapeHtml(t.id)}">Check health</button>
             <button class="btn-xs btn-xs-danger" data-delete="${escapeHtml(t.id)}">Delete</button>
           </div>
         </td>
@@ -286,10 +328,20 @@
           <option value="pending" ${t.status==='pending'?'selected':''}>pending</option>
         </select>
       </label>
-      <div class="field"><span class="field-label">Flags</span>
+      <label class="field"><span class="field-label">Pricing</span>
+        <select class="input" data-f="pricing">
+          <option value="free" ${(t.pricing || 'free')==='free'?'selected':''}>Free</option>
+          <option value="freemium" ${t.pricing==='freemium'?'selected':''}>Freemium</option>
+          <option value="paid" ${t.pricing==='paid'?'selected':''}>Paid</option>
+        </select>
+      </label>
+      <div class="field"><span class="field-label">Flags &amp; trust</span>
         <div class="check-row">
           <label class="check"><input type="checkbox" data-f="featured" ${t.featured?'checked':''}> Featured</label>
           <label class="check"><input type="checkbox" data-f="is_new" ${t.is_new?'checked':''}> New</label>
+          <label class="check"><input type="checkbox" data-f="no_login" ${t.no_login !== false && t.no_login !== 0 ? 'checked' : ''}> No login</label>
+          <label class="check"><input type="checkbox" data-f="no_watermark" ${t.no_watermark !== false && t.no_watermark !== 0 ? 'checked' : ''}> No watermark</label>
+          <label class="check"><input type="checkbox" data-f="open_source" ${t.open_source?'checked':''}> Open source</label>
         </div>
       </div>
       <div class="field" style="display:flex; align-items:flex-end;">
@@ -310,6 +362,7 @@
     qsa('[data-cancel-edit]', root).forEach(btn => btn.addEventListener('click', () => toggleEdit(btn.dataset.cancelEdit, false)));
     qsa('[data-save-edit]', root).forEach(btn => btn.addEventListener('click', () => saveEdit(btn.dataset.saveEdit)));
     qsa('[data-autofetch]', root).forEach(btn => btn.addEventListener('click', () => autoFetchForEdit(btn.dataset.autofetch)));
+    qsa('[data-health]', root).forEach(btn => btn.addEventListener('click', () => checkToolHealth(btn.dataset.health, btn)));
     qsa('[data-select-id]', root).forEach(cb => cb.addEventListener('change', () => {
       const id = cb.getAttribute('data-select-id');
       if (cb.checked) state.selectedIds.add(id); else state.selectedIds.delete(id);
@@ -382,7 +435,11 @@
       logo: form.logo.value.trim(),
       trending_score: Number(form.trending_score.value || 0),
       featured: form.featured.checked,
-      is_new: form.is_new.checked
+      is_new: form.is_new.checked,
+      pricing: form.pricing ? form.pricing.value : 'free',
+      no_login: form.no_login ? form.no_login.checked : true,
+      no_watermark: form.no_watermark ? form.no_watermark.checked : true,
+      open_source: form.open_source ? form.open_source.checked : false
     };
     if (!payload.name || !payload.url) { setFeedback(feedback, 'Name and URL are required.', 'error'); return; }
     const btn = $('addToolBtn');
@@ -530,7 +587,11 @@
       trending_score: Number(get('trending_score').value || 0),
       status: get('status').value,
       featured: get('featured').checked,
-      is_new: get('is_new').checked
+      is_new: get('is_new').checked,
+      pricing: get('pricing') ? get('pricing').value : 'free',
+      no_login: get('no_login') ? get('no_login').checked : true,
+      no_watermark: get('no_watermark') ? get('no_watermark').checked : true,
+      open_source: get('open_source') ? get('open_source').checked : false
     };
   }
 
@@ -568,6 +629,140 @@
     }
   }
 
+  async function checkToolHealth(id, btn) {
+    if (btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
+    try {
+      const data = await api(`/api/admin/tools/${encodeURIComponent(id)}/check-health`, { method: 'POST', body: {} });
+      const h = data.health || {};
+      showToast(`Health: ${h.uptime_status || 'unknown'}${h.uptime_ms ? ` (${h.uptime_ms}ms)` : ''}`, h.uptime_status === 'offline' ? 'error' : 'success');
+      await refreshAll();
+    } catch (err) {
+      fail('Health check failed', err);
+      showToast('Health check failed: ' + (err.message || 'Unknown error'), 'error');
+    } finally {
+      if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = 'Check health'; }
+    }
+  }
+
+  function renderStackToolPicker() {
+    const wrap = $('stackToolPick');
+    if (!wrap) return;
+    const approved = state.tools.filter(t => t.status === 'approved').slice().sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    if (!approved.length) {
+      wrap.innerHTML = '<p class="muted small">Add an approved tool first, then build a stack.</p>';
+      return;
+    }
+    const checkedIds = new Set(qsa('input[type="checkbox"]:checked', wrap).map(cb => cb.value));
+    wrap.innerHTML = approved.map(t => `
+      <label class="stack-pick-item">
+        <input type="checkbox" value="${escapeHtml(t.id)}" ${checkedIds.has(t.id) ? 'checked' : ''} />
+        <span class="stack-pick-name">${escapeHtml(t.name)}</span>
+        <span class="stack-pick-cat">${escapeHtml(t.category || 'Other')}</span>
+      </label>
+    `).join('');
+  }
+
+  function renderAdminStacks() {
+    const wrap = $('adminStacksList');
+    const count = $('adminStackCount');
+    if (count) count.textContent = String(state.stacks.length);
+    if (!wrap) return;
+    if (!state.stacks.length) {
+      wrap.innerHTML = '<p class="muted small admin-empty-note">No workflow stacks yet. Create one above to surface it on the storefront.</p>';
+      return;
+    }
+    wrap.innerHTML = state.stacks.map(s => {
+      const names = (s.tools || []).map(t => escapeHtml(t.name)).join(' <span class="muted">→</span> ');
+      return `
+        <article class="admin-stack-item">
+          <div class="admin-stack-main">
+            <strong>${escapeHtml(s.title)}</strong>
+            <div class="admin-stack-chain">${names || '<span class="muted">No live tools</span>'}</div>
+            <div class="admin-stack-meta">${(s.tool_ids || []).length} steps · ${Number(s.clicks || 0).toLocaleString()} launches</div>
+          </div>
+          <button class="btn-xs btn-xs-danger" data-delete-stack="${escapeHtml(s.id)}">Delete</button>
+        </article>
+      `;
+    }).join('');
+    qsa('[data-delete-stack]', wrap).forEach(btn => btn.addEventListener('click', () => deleteStack(btn.dataset.deleteStack)));
+  }
+
+  async function addStack(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const feedback = $('addStackFeedback');
+    const titleInput = form.elements.namedItem('title');
+    const descInput = form.elements.namedItem('description');
+    const title = titleInput ? titleInput.value.trim() : '';
+    const description = descInput ? descInput.value.trim() : '';
+    const toolIds = qsa('#stackToolPick input[type="checkbox"]:checked').map(cb => cb.value);
+    if (title.length < 3) { setFeedback(feedback, 'Enter a stack title (at least 3 characters).', 'error'); return; }
+    if (toolIds.length < 2) { setFeedback(feedback, 'Pick at least two tools for the workflow chain.', 'error'); return; }
+    const btn = $('addStackBtn');
+    btn.disabled = true; btn.textContent = 'Creating...';
+    setFeedback(feedback, '');
+    try {
+      await api('/api/admin/stacks', { method: 'POST', body: { title, description, tool_ids: toolIds } });
+      form.reset();
+      qsa('#stackToolPick input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+      setFeedback(feedback, 'Workflow stack created.', 'success');
+      showToast('Workflow stack created.', 'success');
+      await loadStacks();
+    } catch (err) {
+      setFeedback(feedback, err.message || 'Could not create stack.', 'error');
+      fail('Create stack failed', err);
+    } finally {
+      btn.disabled = false; btn.textContent = 'Create stack';
+    }
+  }
+
+  async function deleteStack(id) {
+    if (!confirm('Delete this workflow stack? The tools themselves stay in the catalog.')) return;
+    clearAdminError();
+    try {
+      await api(`/api/admin/stacks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      showToast('Workflow stack deleted.', 'success');
+      await loadStacks();
+    } catch (err) {
+      fail('Delete stack failed', err);
+      showToast('Delete stack failed: ' + (err.message || 'Unknown error'), 'error');
+    }
+  }
+
+  function renderRequests() {
+    const tbody = $('requestsTableBody');
+    const count = $('adminRequestCount');
+    if (count) count.textContent = String(state.requests.filter(r => (r.status || 'open') === 'open').length);
+    if (!tbody) return;
+    if (!state.requests.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-row">No tool requests yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = state.requests.slice(0, 100).map(r => `
+      <tr>
+        <td class="table-strong">${escapeHtml(r.query || '')}</td>
+        <td><div class="table-clamp" title="${escapeHtml(r.notes || '')}">${escapeHtml(r.notes || '—')}</div></td>
+        <td>${Number(r.votes || 0)}</td>
+        <td class="table-nowrap">${fmtDate(r.created_at)}</td>
+        <td><button class="btn-xs btn-xs-danger" data-delete-request="${escapeHtml(r.id)}">Delete</button></td>
+      </tr>
+    `).join('');
+    qsa('[data-delete-request]', tbody).forEach(btn => btn.addEventListener('click', () => deleteRequest(btn.dataset.deleteRequest)));
+  }
+
+  async function deleteRequest(id) {
+    if (!confirm('Delete this tool request?')) return;
+    clearAdminError();
+    try {
+      await api(`/api/admin/requests/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      showToast('Tool request removed.', 'success');
+      await loadRequests();
+    } catch (err) {
+      fail('Delete request failed', err);
+      showToast('Delete request failed: ' + (err.message || 'Unknown error'), 'error');
+    }
+  }
+
   async function deleteReview(id) {
     if (!confirm('Delete this review?')) return;
     try {
@@ -593,6 +788,8 @@
       finally { $('refreshAdminBtn').disabled = false; }
     });
     $('addToolForm').addEventListener('submit', addTool);
+    const addStackForm = $('addStackForm');
+    if (addStackForm) addStackForm.addEventListener('submit', addStack);
     $('autoFetchLogoBtn').addEventListener('click', autoFetchLogoForAdd);
     $('adminToolSearch').addEventListener('input', (e) => {
       state.toolFilter = e.target.value;

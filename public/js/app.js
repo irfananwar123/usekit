@@ -21,13 +21,52 @@
     quick: '',
     visibleCount: 12,
     activeToolId: null,
-    activeToolReviews: []
+    activeToolReviews: [],
+    stacks: [],
+    compareIds: new Set(),
+    paletteItems: [],
+    paletteIndex: 0,
+    paletteQuery: '',
+    toolkitUser: null,
+    toolkitTools: [],
+    requestedQueries: new Set(),
+    deferredInstallPrompt: null
   };
 
   const INITIAL_VISIBLE = 12;
+  const MAX_COMPARE = 3;
   const RECENT_KEY = 'usekit_recent_tools';
   const PINS_KEY = 'usekit_guest_pins';
   const VIEW_KEY = 'usekit_view_mode';
+
+  const INTENT_SYNONYMS = {
+    'pdf smaller': ['compress', 'pdf', 'shrink', 'optimize', 'convert'],
+    'compress pdf': ['compress', 'pdf', 'shrink', 'optimize'],
+    'smaller pdf': ['compress', 'pdf', 'shrink', 'optimize'],
+    'remove bg': ['background', 'erase', 'remove.bg', 'photo', 'image'],
+    'remove background': ['background', 'erase', 'remove.bg', 'photo', 'image'],
+    'background remover': ['background', 'erase', 'remove.bg', 'photo'],
+    'write essay': ['writer', 'writing', 'ai', 'text', 'essay'],
+    'essay': ['writing', 'writer', 'ai', 'text'],
+    'student': ['notes', 'study', 'pdf', 'writing', 'productivity'],
+    'students': ['notes', 'study', 'pdf', 'writing', 'productivity'],
+    'make video': ['video', 'editor', 'editing', 'creator'],
+    'edit video': ['video', 'editor', 'editing', 'subtitles'],
+    'design logo': ['design', 'logo', 'templates', 'graphics'],
+    'fix grammar': ['writing', 'grammar', 'editing', 'clarity'],
+    'code help': ['code', 'coding', 'developer', 'regex', 'json'],
+    'organize notes': ['notes', 'docs', 'workspace', 'tasks', 'study']
+  };
+
+  const QUICK_LABELS = {
+    top: 'Top Apps',
+    new: 'New Apps',
+    pinned: 'Pinned',
+    free: 'Free Forever',
+    no_login: 'No Signup Needed',
+    no_watermark: 'No Watermark',
+    open_source: 'Open Source'
+  };
 
   // ----------------------------- Helpers -----------------------------
   const $ = (id) => document.getElementById(id);
@@ -88,6 +127,85 @@
     const launches = Number(tool.clicks || 0);
     const ratings = Number((rating && rating.count) || 0);
     return Math.max(120, launches + Math.round(ratings * 2.5));
+  }
+
+  function pricingLabel(tool) {
+    const p = tool && tool.pricing;
+    if (p === 'paid') return 'Paid';
+    if (p === 'freemium') return 'Freemium';
+    return 'Free';
+  }
+
+  function pricingClass(tool) {
+    const p = tool && tool.pricing;
+    return p === 'paid' ? 'paid' : p === 'freemium' ? 'freemium' : 'free';
+  }
+
+  function trustBadgesHtml(tool, limit = 4) {
+    const badges = [];
+    const priceText = pricingClass(tool) === 'free' ? 'Free Forever' : pricingLabel(tool);
+    badges.push(`<span class="trust-badge pricing-${pricingClass(tool)}">${escapeHtml(priceText)}</span>`);
+    if (tool.no_login) badges.push('<span class="trust-badge no-login">No Signup Needed</span>');
+    if (tool.no_watermark) badges.push('<span class="trust-badge no-watermark">No Watermark</span>');
+    if (tool.open_source) badges.push('<span class="trust-badge open-source">Open Source</span>');
+    return badges.slice(0, limit).join('');
+  }
+
+  function uptimeHtml(tool, alwaysShow = false) {
+    const s = tool && tool.uptime_status;
+    const ms = Number(tool && tool.uptime_ms || 0);
+    const checked = Number(tool && tool.uptime_checked_at || 0);
+    const title = checked ? `Live health check · ${new Date(checked).toLocaleTimeString()}` : 'Live health check pending';
+    if (s === 'online') return `<span class="uptime-pill online" title="${escapeHtml(title)}">● Online${ms ? ` · ${ms}ms` : ''}</span>`;
+    if (s === 'slow') return `<span class="uptime-pill slow" title="${escapeHtml(title)}">● Slow${ms ? ` · ${ms}ms` : ''}</span>`;
+    if (s === 'offline') return `<span class="uptime-pill offline" title="${escapeHtml(title)}">● Offline</span>`;
+    if (alwaysShow) return `<span class="uptime-pill unknown" title="${escapeHtml(title)}">● Not checked yet</span>`;
+    return '';
+  }
+
+  function smartSearchTerms(query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return [];
+    const terms = new Set([q]);
+    const words = q.split(/\s+/).filter(w => w.length > 2);
+    for (const [intent, synonyms] of Object.entries(INTENT_SYNONYMS)) {
+      if (q.includes(intent) || intent.includes(q)) {
+        synonyms.forEach(s => terms.add(s));
+      }
+    }
+    if (terms.size === 1 && words.length > 1) {
+      // Allow partial phrase intent, e.g. "pdf smaller file" -> "pdf smaller"
+      for (const [intent, synonyms] of Object.entries(INTENT_SYNONYMS)) {
+        if (words.every(w => intent.includes(w) || w.length <= 3)) {
+          synonyms.forEach(s => terms.add(s));
+        }
+      }
+    }
+    return [...terms];
+  }
+
+  function searchHaystack(tool) {
+    return [tool.name, tool.description, tool.category, ...(tool.tags || []), domainFromUrl(tool.url), tool.pricing].join(' ').toLowerCase();
+  }
+
+  function escapeRegExp(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function toolPageUrl(tool) {
+    const base = apiBase() || window.location.origin;
+    return `${base}/tool/${encodeURIComponent(tool.slug || tool.id)}`;
+  }
+
+  function badgeSvgUrl(tool) {
+    const base = apiBase() || window.location.origin;
+    return `${base}/badge/${encodeURIComponent(tool.slug || tool.id)}.svg`;
+  }
+
+  function embedSnippet(tool) {
+    const page = toolPageUrl(tool);
+    const badge = badgeSvgUrl(tool);
+    return `<a href="${page}" target="_blank" rel="noopener" title="Featured on UseKit">\n  <img src="${badge}" alt="Featured on UseKit — ${escapeHtml(tool.name)}" height="40" />\n</a>`;
   }
 
   // Logos: explicit logo -> Google S2 (large) -> DuckDuckGo -> own favicon -> monogram.
@@ -255,8 +373,12 @@
     const adminLink = state.user.role === 'admin'
       ? `<a class="admin-link-pill" href="/admin">Admin</a>`
       : '';
+    const shareToolkit = state.user.username
+      ? `<button class="btn btn-ghost btn-small share-kit-btn" id="btnShareKit" type="button" title="Copy your public toolkit link">Share My Toolkit</button>`
+      : '';
     slot.innerHTML = `
       ${adminLink}
+      ${shareToolkit}
       <div class="user-badge" title="${escapeHtml(state.user.email)}">
         <span class="user-avatar">${escapeHtml(initial)}</span>
         <span class="user-name">${escapeHtml(state.user.name || 'User')}</span>
@@ -264,7 +386,26 @@
       <button class="btn btn-ghost btn-small" id="btnLogout">Log out</button>
     `;
     $('btnLogout').addEventListener('click', handleLogout);
+    const shareBtn = $('btnShareKit');
+    if (shareBtn) shareBtn.addEventListener('click', shareMyToolkit);
     if (footerAdmin) footerAdmin.style.display = state.user.role === 'admin' ? 'block' : 'none';
+  }
+
+  async function shareMyToolkit() {
+    if (!state.user || !state.user.username) { showToast('Your toolkit link is not ready yet.', 'error'); return; }
+    const url = `${window.location.origin}/u/${encodeURIComponent(state.user.username)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast(`Toolkit link copied: ${url}`, 'success');
+    } catch {
+      window.prompt('Copy your public toolkit link:', url);
+    }
+  }
+
+  function syncBodyLock() {
+    const ids = ['appModal', 'authModal', 'compareModal', 'commandPalette', 'stackDrawer', 'previewDrawer'];
+    const anyOpen = ids.some(id => $(id) && $(id).classList.contains('open'));
+    document.body.classList.toggle('modal-open', anyOpen);
   }
 
   function openAuthModal(tab = 'login') {
@@ -276,7 +417,7 @@
   function closeAuthModal() {
     $('authModal').classList.remove('open');
     $('authModal').setAttribute('aria-hidden', 'true');
-    if (!$('appModal').classList.contains('open')) document.body.classList.remove('modal-open');
+    syncBodyLock();
     setFeedback($('loginFeedback'), '');
     setFeedback($('registerFeedback'), '');
   }
@@ -393,6 +534,8 @@
         renderTools();
         renderTopApps();
         if (state.activeToolId === toolId) renderAppModal(toolId);
+        renderCompareBar();
+        if (state.toolkitUser) renderToolkit();
         showToast(data.pinned ? 'Pinned to your favorites.' : 'Removed from pins.');
       } catch (err) {
         showToast(err.message || 'Could not update pin.', 'error');
@@ -403,6 +546,7 @@
       renderTools();
       renderTopApps();
       if (state.activeToolId === toolId) renderAppModal(toolId);
+      if (state.toolkitUser) renderToolkit();
     }
   }
 
@@ -434,6 +578,14 @@
       is_new: !!t.is_new,
       trending_score: Number(t.trending_score || 0),
       clicks: Number(t.clicks || 0),
+      pricing: ['free', 'freemium', 'paid'].includes(t.pricing) ? t.pricing : 'free',
+      no_login: t.no_login === undefined ? true : !!t.no_login,
+      no_watermark: t.no_watermark === undefined ? true : !!t.no_watermark,
+      open_source: !!t.open_source,
+      uptime_status: t.uptime_status || 'unknown',
+      uptime_ms: Number(t.uptime_ms || 0),
+      uptime_checked_at: Number(t.uptime_checked_at || 0),
+      submitted_by: t.submitted_by || null,
       created_at: t.created_at || null,
       _realReviews: null
     };
@@ -481,11 +633,20 @@
       list = list.filter(t => t.is_new || t.badge === 'NEW');
     } else if (state.quick === 'pinned') {
       list = list.filter(t => state.pins.has(t.id));
+    } else if (state.quick === 'free') {
+      list = list.filter(t => t.pricing === 'free');
+    } else if (state.quick === 'no_login') {
+      list = list.filter(t => !!t.no_login);
+    } else if (state.quick === 'no_watermark') {
+      list = list.filter(t => !!t.no_watermark);
+    } else if (state.quick === 'open_source') {
+      list = list.filter(t => !!t.open_source);
     }
     if (q) {
+      const terms = smartSearchTerms(q);
       list = list.filter(t => {
-        const hay = [t.name, t.description, t.category, ...(t.tags || []), domainFromUrl(t.url)].join(' ').toLowerCase();
-        return hay.includes(q);
+        const hay = searchHaystack(t);
+        return terms.some(term => hay.includes(term));
       });
     }
 
@@ -551,8 +712,9 @@
 
   function setSort(sort) {
     state.sort = sort;
-    if (sort === 'top') state.quick = state.quick === 'pinned' ? 'pinned' : '';
-    if (sort === 'new') state.quick = state.quick === 'pinned' ? 'pinned' : '';
+    const keepQuick = ['pinned', 'free', 'no_login', 'no_watermark', 'open_source'].includes(state.quick);
+    if (sort === 'top' && !keepQuick) state.quick = '';
+    if (sort === 'new' && !keepQuick) state.quick = '';
     applyFilters();
     renderQuickFilters();
     renderTools();
@@ -619,10 +781,12 @@
     renderQuickFilters();
     renderActiveFilters();
     renderStats();
+    renderStacks();
     renderFeatured();
     renderTopApps();
     renderTools();
     renderRecent();
+    renderCompareBar();
     const search = $('searchInput');
     const sort = $('sortSelect');
     if (search) search.value = state.search;
@@ -714,6 +878,15 @@
     if (top) top.classList.toggle('active', state.quick === 'top' || state.sort === 'top');
     if (fresh) fresh.classList.toggle('active', state.quick === 'new' || state.sort === 'new');
     if (pinned) pinned.classList.toggle('active', state.quick === 'pinned');
+    const trustMap = { free: 'filterFree', no_login: 'filterNoLogin', no_watermark: 'filterNoWatermark', open_source: 'filterOpenSource' };
+    for (const [quick, id] of Object.entries(trustMap)) {
+      const btn = $(id);
+      if (btn) {
+        const active = state.quick === quick;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+    }
   }
 
   function renderActiveFilters() {
@@ -730,8 +903,8 @@
       chips.push(`<span class="active-filter-chip">Search: ${escapeHtml(state.search)} <button data-clear="search" aria-label="Clear search">×</button></span>`);
     }
     if (state.quick) {
-      const label = state.quick === 'pinned' ? 'Pinned' : state.quick === 'new' ? 'New Apps' : 'Top Apps';
-      chips.push(`<span class="active-filter-chip">${label} <button data-clear="quick" aria-label="Clear filter">×</button></span>`);
+      const label = QUICK_LABELS[state.quick] || state.quick;
+      chips.push(`<span class="active-filter-chip">${escapeHtml(label)} <button data-clear="quick" aria-label="Clear filter">×</button></span>`);
     }
     wrap.innerHTML = chips.join('');
     qsa('[data-clear]', wrap).forEach(btn => {
@@ -802,6 +975,7 @@
       grid.innerHTML = '';
       if (empty) empty.style.display = 'block';
       if (loadMoreWrap) loadMoreWrap.style.display = 'none';
+      renderEmptyRequest();
       return;
     }
 
@@ -811,15 +985,45 @@
     attachLogoFallbacks(grid);
     bindToolCards(grid);
     bindPinButtons(grid);
+    bindCompareButtons(grid);
+    bindPreviewButtons(grid);
 
     if (loadMoreWrap) loadMoreWrap.style.display = list.length > state.visibleCount ? 'flex' : 'none';
+  }
+
+  function renderEmptyRequest() {
+    const q = state.search.trim();
+    const btn = $('btnRequestTool');
+    const card = $('requestToolCard');
+    const queryEl = $('requestToolQuery');
+    const title = $('emptyStateTitle');
+    const text = $('emptyStateText');
+    if (q) {
+      if (title) title.textContent = `No tools match “${q}” yet`;
+      if (text) text.textContent = 'Try a different search or filter — or send this missing tool straight to the UseKit review queue.';
+      if (queryEl) queryEl.textContent = q;
+      if (card) card.hidden = false;
+      if (btn) {
+        const done = state.requestedQueries.has(q.toLowerCase());
+        btn.hidden = false;
+        btn.disabled = done;
+        btn.textContent = done ? 'Request sent ✓' : 'Request This Tool';
+      }
+    } else {
+      if (title) title.textContent = 'No tools found';
+      if (text) text.textContent = 'Try a different search, category, or filter. The right tool is probably one click away.';
+      if (card) card.hidden = true;
+      if (btn) { btn.hidden = true; btn.disabled = false; btn.textContent = 'Request This Tool'; }
+    }
   }
 
   function toolCardHtml(tool) {
     const r = ratingForTool(tool);
     const pinned = state.pins.has(tool.id);
+    const comparing = state.compareIds.has(tool.id);
     const badge = toolBadgeHtml(tool);
     const tags = (tool.tags || []).slice(0, 3).map(t => `<span class="tool-tag">#${escapeHtml(t)}</span>`).join('');
+    const uptime = uptimeHtml(tool, false);
     return `
       <article class="tool-card" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)} details">
         <div class="tool-card-top">
@@ -832,6 +1036,7 @@
           </div>
           <div class="card-badges">
             ${badge}
+            <button class="compare-toggle ${comparing ? 'active' : ''}" data-compare-id="${escapeHtml(tool.id)}" aria-label="${comparing ? 'Remove from compare' : 'Add to compare'} ${escapeHtml(tool.name)}" aria-pressed="${comparing ? 'true' : 'false'}" title="Compare tool (up to 3)">⇄</button>
             <button class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-id="${escapeHtml(tool.id)}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(tool.name)}" aria-pressed="${pinned ? 'true' : 'false'}" title="${pinned ? 'Unpin' : 'Pin'}">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
             </button>
@@ -839,12 +1044,22 @@
         </div>
         <p class="tool-desc">${escapeHtml(tool.description)}</p>
         <div class="tool-tags">${tags}</div>
+        <div class="tool-trust-row">${trustBadgesHtml(tool)}</div>
         <div class="tool-card-bottom">
           <div class="tool-meta">
-            <span class="rating-line"><span class="star" aria-hidden="true">★</span>${r.avg.toFixed(1)} <span class="rating-count">(${formatNumber(r.count)})</span></span>
-            <span class="meta-launches">${formatCompact(weeklyUsersFor(tool, r))} weekly users</span>
+            <div class="tool-meta-line">
+              <span class="rating-line"><span class="star" aria-hidden="true">★</span>${r.avg.toFixed(1)} <span class="rating-count">(${formatNumber(r.count)})</span></span>
+              <span class="meta-launches">${formatCompact(weeklyUsersFor(tool, r))} weekly users</span>
+            </div>
+            <div class="tool-meta-line">
+              ${uptime}
+              ${tool.submitted_by ? '<span class="community-tag">Community pick</span>' : ''}
+            </div>
           </div>
-          <button class="btn-open" data-open-tool="${escapeHtml(tool.id)}">Open <span aria-hidden="true">↗</span></button>
+          <div class="card-actions">
+            <button class="preview-mini-btn" data-preview-id="${escapeHtml(tool.id)}" type="button" title="Quick Preview">Quick Preview</button>
+            <button class="btn-open" data-open-tool="${escapeHtml(tool.id)}">Open <span aria-hidden="true">↗</span></button>
+          </div>
         </div>
       </article>
     `;
@@ -893,6 +1108,33 @@
     });
   }
 
+  function bindCompareButtons(root) {
+    qsa('[data-compare-id]', root).forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleCompare(btn.dataset.compareId);
+      });
+    });
+  }
+
+  function bindPreviewButtons(root) {
+    qsa('[data-preview-id]', root).forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openPreview(btn.dataset.previewId);
+      });
+    });
+    qsa('[data-preview-tool]', root).forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openPreview(btn.dataset.previewTool);
+      });
+    });
+  }
+
   // ----------------------------- App modal / details -----------------------------
   async function openAppModal(toolId) {
     const tool = state.tools.find(t => t.id === toolId);
@@ -908,7 +1150,7 @@
   function closeAppModal() {
     $('appModal').classList.remove('open');
     $('appModal').setAttribute('aria-hidden', 'true');
-    if (!$('authModal').classList.contains('open')) document.body.classList.remove('modal-open');
+    syncBodyLock();
     state.activeToolId = null;
   }
 
@@ -944,6 +1186,8 @@
     }).join('');
 
     const reviewsHtml = r.reviews.slice(0, 12).map(rev => reviewCardHtml(rev)).join('');
+    const snippet = embedSnippet(tool);
+    const badgeUrl = badgeSvgUrl(tool);
 
     $('appModalBody').innerHTML = `
       <div class="app-detail-hero">
@@ -954,6 +1198,7 @@
         <div class="app-detail-main">
           <div class="app-detail-topline">
             <span class="pill pill-blue">${escapeHtml(tool.category)}</span>
+            <span class="pill pill-trust pricing-${pricingClass(tool)}">${escapeHtml(pricingLabel(tool))}</span>
             ${tool.featured ? '<span class="pill pill-gold">FEATURED</span>' : ''}
             ${tool.is_new ? '<span class="pill pill-cyan">NEW</span>' : ''}
           </div>
@@ -963,16 +1208,21 @@
             <span><span class="star" aria-hidden="true">★</span> ${r.avg.toFixed(1)} (${formatNumber(r.count)} ratings)</span>
             <span>${formatNumber(tool.clicks)} launches</span>
             <span class="mono">${escapeHtml(domain)}</span>
+            ${uptimeHtml(tool, true)}
           </div>
         </div>
         <div class="app-detail-actions">
           <a class="btn btn-dark" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" id="modalLaunchBtn" data-launch-id="${escapeHtml(tool.id)}">Launch App <span aria-hidden="true">↗</span></a>
+          <button class="btn btn-soft" id="modalPreviewBtn" data-preview-tool="${escapeHtml(tool.id)}" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M3 9h18M8 21h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            Quick Preview
+          </button>
           <button class="btn btn-soft" id="modalPinBtn" data-pin-id="${escapeHtml(tool.id)}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
             <span>${pinned ? 'Pinned' : 'Pin'}</span>
           </button>
-          <button class="btn btn-ghost" id="modalCopyBtn">Copy Link</button>
-          <button class="btn btn-ghost" id="modalShareBtn">Share</button>
+          <button class="btn btn-ghost" id="modalCopyBtn" type="button">Copy Link</button>
+          <button class="btn btn-ghost" id="modalShareBtn" type="button">Share</button>
         </div>
       </div>
 
@@ -990,6 +1240,33 @@
           <div class="panel-title panel-title-sm">About</div>
           <p class="about-text">${escapeHtml(tool.description)}</p>
           <div class="tool-tags">${(tool.tags || []).map(t => `<span class="tool-tag">#${escapeHtml(t)}</span>`).join('')}</div>
+
+          <div class="detail-trust-grid" aria-label="Tool facts">
+            <div class="detail-trust-item"><span class="detail-trust-label">Pricing</span><strong>${escapeHtml(pricingLabel(tool))}</strong></div>
+            <div class="detail-trust-item"><span class="detail-trust-label">Login required</span><strong>${tool.no_login ? 'No' : 'Yes'}</strong></div>
+            <div class="detail-trust-item"><span class="detail-trust-label">Watermark</span><strong>${tool.no_watermark ? 'None' : 'Possible'}</strong></div>
+            <div class="detail-trust-item"><span class="detail-trust-label">Open source</span><strong>${tool.open_source ? 'Yes' : 'No'}</strong></div>
+            <div class="detail-trust-item"><span class="detail-trust-label">Live speed</span><strong>${escapeHtml(uptimeHtml(tool, true).replace(/<[^>]+>/g, '').trim())}</strong></div>
+            <div class="detail-trust-item"><span class="detail-trust-label">Community</span><strong>${tool.submitted_by ? 'User submitted' : 'Curated'}</strong></div>
+          </div>
+
+          <details class="embed-box" id="embedBox">
+            <summary>
+              <span>Creator Embed Badge</span>
+              <span class="embed-summary-hint">Copy HTML badge</span>
+            </summary>
+            <div class="embed-box-body">
+              <div class="embed-preview">
+                <img src="${escapeHtml(badgeUrl)}" alt="Featured on UseKit — ${escapeHtml(tool.name)}" class="embed-preview-img" loading="lazy" decoding="async" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';">
+                <span class="embed-fallback-badge" style="display:none;"><span class="embed-fallback-mark">U</span> Featured on UseKit <strong>★ ${r.avg.toFixed(1)}</strong></span>
+              </div>
+              <pre class="embed-snippet" id="embedSnippet">${escapeHtml(snippet)}</pre>
+              <div class="embed-actions">
+                <button class="btn btn-dark btn-small" id="copyEmbedBtn" type="button">Copy HTML Badge</button>
+                <span class="muted small">Links back to ${escapeHtml(tool.name)} on UseKit.</span>
+              </div>
+            </div>
+          </details>
         </div>
 
         <div class="reviews-panel">
@@ -1001,6 +1278,21 @@
     `;
 
     attachLogoFallbacks($('appModalBody'));
+
+    const previewBtn = $('modalPreviewBtn');
+    if (previewBtn) previewBtn.addEventListener('click', () => openPreview(tool.id));
+
+    const embedCopy = $('copyEmbedBtn');
+    if (embedCopy) embedCopy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(snippet);
+        embedCopy.textContent = 'Copied ✓';
+        setTimeout(() => { if (embedCopy.isConnected) embedCopy.textContent = 'Copy HTML Badge'; }, 1800);
+        showToast('HTML badge copied.', 'success');
+      } catch {
+        showToast('Could not copy badge snippet.', 'error');
+      }
+    });
 
     const pinBtn = $('modalPinBtn');
     if (pinBtn) pinBtn.addEventListener('click', () => togglePin(tool.id));
@@ -1223,7 +1515,11 @@
       url: form.url.value.trim(),
       category: form.category.value,
       tags: form.tags.value.trim(),
-      description: form.description.value.trim()
+      description: form.description.value.trim(),
+      pricing: form.pricing ? form.pricing.value : 'free',
+      no_login: form.no_login ? form.no_login.checked : true,
+      no_watermark: form.no_watermark ? form.no_watermark.checked : true,
+      open_source: form.open_source ? form.open_source.checked : false
     };
     const btn = $('submitToolBtn');
     btn.disabled = true;
@@ -1239,6 +1535,608 @@
     } finally {
       btn.disabled = false;
       btn.textContent = 'Submit for review';
+    }
+  }
+
+  // ----------------------------- Compare tools -----------------------------
+  function toggleCompare(toolId) {
+    if (!state.tools.some(t => t.id === toolId)) return;
+    if (state.compareIds.has(toolId)) {
+      state.compareIds.delete(toolId);
+    } else {
+      if (state.compareIds.size >= MAX_COMPARE) {
+        showToast('You can compare up to 3 tools at a time.', 'error');
+        return;
+      }
+      state.compareIds.add(toolId);
+    }
+    renderTools();
+    if (state.toolkitUser) renderToolkit();
+    renderCompareBar();
+  }
+
+  function clearCompare() {
+    state.compareIds.clear();
+    renderTools();
+    if (state.toolkitUser) renderToolkit();
+    renderCompareBar();
+  }
+
+  function renderCompareBar() {
+    const bar = $('compareBar');
+    if (!bar) return;
+    const count = state.compareIds.size;
+    bar.hidden = count < 2;
+    const text = $('compareBarText');
+    if (text) text.textContent = `${count} tool${count === 1 ? '' : 's'} selected — ready to compare`;
+  }
+
+  function uptimeText(tool) {
+    const s = tool.uptime_status;
+    const ms = Number(tool.uptime_ms || 0);
+    if (s === 'online') return `Online${ms ? ` · ${ms}ms` : ''}`;
+    if (s === 'slow') return `Slow${ms ? ` · ${ms}ms` : ''}`;
+    if (s === 'offline') return 'Offline';
+    return 'Not checked yet';
+  }
+
+  function openCompareModal() {
+    const tools = [...state.compareIds]
+      .map(id => state.tools.find(t => t.id === id))
+      .filter(Boolean)
+      .slice(0, MAX_COMPARE);
+    if (tools.length < 2) {
+      showToast('Select at least 2 tools with the ⇄ button to compare.', 'error');
+      return;
+    }
+    const body = $('compareModalBody');
+    if (!body) return;
+
+    const rows = [
+      ['Pricing', t => `<span class="compare-value pricing-${pricingClass(t)}">${escapeHtml(pricingLabel(t))}</span>`],
+      ['Login required', t => t.no_login ? '<span class="compare-yes">No</span>' : '<span class="compare-no">Yes</span>'],
+      ['No watermark', t => t.no_watermark ? '<span class="compare-yes">Yes</span>' : '<span class="compare-no">No</span>'],
+      ['Open source', t => t.open_source ? '<span class="compare-yes">Yes</span>' : '<span class="compare-no">No</span>'],
+      ['Star rating', t => { const r = ratingForTool(t); return `<span class="compare-rating"><span class="star" aria-hidden="true">★</span> ${r.avg.toFixed(1)} <span class="muted">(${formatNumber(r.count)})</span></span>`; }],
+      ['Weekly users', t => { const r = ratingForTool(t); return `<strong>${formatNumber(weeklyUsersFor(t, r))}</strong>`; }],
+      ['Live uptime & speed', t => `<span class="compare-uptime">${escapeHtml(uptimeText(t))}</span>`],
+      ['Category', t => escapeHtml(t.category || 'Other')],
+      ['Launch', t => `<a class="btn btn-dark btn-small compare-launch-btn" href="${escapeHtml(t.url)}" target="_blank" rel="noopener noreferrer" data-compare-launch="${escapeHtml(t.id)}">Launch <span aria-hidden="true">↗</span></a>`]
+    ];
+
+    body.innerHTML = `
+      <div class="compare-head">
+        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Side-by-side matrix</p>
+        <h2 class="compare-title" id="compareModalTitle">Compare tools</h2>
+        <p class="compare-sub">Honest facts side by side so you can pick the right tool for the job.</p>
+      </div>
+      <div class="compare-scroll">
+        <table class="compare-table">
+          <thead>
+            <tr>
+              <th class="compare-row-label">Feature</th>
+              ${tools.map(t => `
+                <th>
+                  <div class="compare-tool-head">
+                    ${iconMarkup(t, 'tool-icon compare-tool-icon')}
+                    <div>
+                      <div class="compare-tool-name">${escapeHtml(t.name)}</div>
+                      <button class="compare-remove-btn" data-compare-remove="${escapeHtml(t.id)}" type="button">Remove</button>
+                    </div>
+                  </div>
+                </th>
+              `).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map(([label, render]) => `
+              <tr>
+                <th class="compare-row-label" scope="row">${escapeHtml(label)}</th>
+                ${tools.map(t => `<td>${render(t)}</td>`).join('')}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    attachLogoFallbacks(body);
+    qsa('[data-compare-launch]', body).forEach(link => link.addEventListener('click', () => {
+      trackLaunch(link.dataset.compareLaunch);
+      addRecent(link.dataset.compareLaunch);
+    }));
+    qsa('[data-compare-remove]', body).forEach(btn => btn.addEventListener('click', () => {
+      state.compareIds.delete(btn.dataset.compareRemove);
+      renderTools();
+      if (state.toolkitUser) renderToolkit();
+      renderCompareBar();
+      if (state.compareIds.size >= 2) openCompareModal(); else closeCompareModal();
+    }));
+
+    $('compareModal').classList.add('open');
+    $('compareModal').setAttribute('aria-hidden', 'false');
+    syncBodyLock();
+  }
+
+  function closeCompareModal() {
+    const modal = $('compareModal');
+    if (!modal) return;
+    modal.classList.remove('open');
+    modal.setAttribute('aria-hidden', 'true');
+    syncBodyLock();
+  }
+
+  // ----------------------------- Workflow stacks -----------------------------
+  async function loadStacks() {
+    try {
+      const data = await api('/api/stacks', { method: 'GET', headers: {}, credentials: 'omit' });
+      state.stacks = Array.isArray(data.stacks) ? data.stacks : [];
+    } catch (err) {
+      console.warn('Could not load workflow stacks:', err.message);
+      state.stacks = [];
+    }
+    renderStacks();
+  }
+
+  function renderStacks() {
+    const rail = $('stacksRail');
+    const empty = $('stacksEmpty');
+    if (!rail) return;
+    const stacks = state.stacks.filter(s => Array.isArray(s.tools) && s.tools.length);
+    if (!stacks.length) {
+      rail.innerHTML = '';
+      if (empty) empty.hidden = false;
+      return;
+    }
+    if (empty) empty.hidden = true;
+    rail.innerHTML = stacks.map(stack => {
+      const tools = stack.tools;
+      const chain = tools.map((t, i) => `
+        <span class="stack-step-chip">
+          <span class="stack-step-num">${i + 1}</span>${escapeHtml(t.name)}
+        </span>${i < tools.length - 1 ? '<span class="stack-chain-arrow" aria-hidden="true">→</span>' : ''}
+      `).join('');
+      return `
+        <article class="stack-card" data-stack-id="${escapeHtml(stack.id)}" tabindex="0" role="button" aria-label="Open workflow stack ${escapeHtml(stack.title)}">
+          <div class="stack-card-top">
+            <span class="stack-kicker">${tools.length} step${tools.length === 1 ? '' : 's'}</span>
+            <span class="stack-launches">${formatNumber(stack.clicks || 0)} launches</span>
+          </div>
+          <h3 class="stack-title">${escapeHtml(stack.title)}</h3>
+          <p class="stack-desc">${escapeHtml(stack.description || 'A curated chain of tools that work together.')}</p>
+          <div class="stack-chain">${chain}</div>
+          <div class="stack-card-foot">
+            <span class="stack-open-link">Open stack <span aria-hidden="true">→</span></span>
+          </div>
+        </article>
+      `;
+    }).join('');
+    qsa('[data-stack-id]', rail).forEach(card => {
+      const stack = state.stacks.find(s => s.id === card.dataset.stackId);
+      if (!stack) return;
+      card.addEventListener('click', () => openStackDrawer(stack));
+      card.addEventListener('keydown', (e) => {
+        if (e.target !== card) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openStackDrawer(stack); }
+      });
+    });
+  }
+
+  function openStackDrawer(stack) {
+    const overlay = $('stackDrawer');
+    const body = $('stackDrawerBody');
+    const title = $('stackDrawerTitle');
+    if (!overlay || !body) return;
+    const tools = (stack.tools || []).filter(Boolean);
+    if (title) title.textContent = stack.title || 'Workflow stack';
+    body.innerHTML = `
+      <p class="stack-drawer-desc">${escapeHtml(stack.description || 'Launch each step in order to complete the workflow.')}</p>
+      <div class="stack-drawer-top">
+        <button class="btn btn-dark" id="stackLaunchAllBtn" type="button">Launch All Steps <span aria-hidden="true">↗</span></button>
+        <span class="muted small">${tools.length} step${tools.length === 1 ? '' : 's'} · opens each tool in a new tab</span>
+      </div>
+      <ol class="stack-steps">
+        ${tools.map((t, i) => `
+          <li class="stack-step-item">
+            <span class="stack-step-index">${i + 1}</span>
+            ${iconMarkup(t, 'tool-icon stack-step-icon')}
+            <div class="stack-step-info">
+              <strong>${escapeHtml(t.name)}</strong>
+              <span class="muted small">${escapeHtml(t.description || t.category || '')}</span>
+            </div>
+            <div class="stack-step-actions">
+              <button class="btn-xs btn-xs-ghost" data-stack-preview="${escapeHtml(t.id)}" type="button">Preview</button>
+              <a class="btn-xs btn-xs-primary" href="${escapeHtml(t.url)}" target="_blank" rel="noopener noreferrer" data-stack-launch="${escapeHtml(t.id)}">Launch ↗</a>
+            </div>
+          </li>
+        `).join('')}
+      </ol>
+    `;
+    attachLogoFallbacks(body);
+    qsa('[data-stack-launch]', body).forEach(link => link.addEventListener('click', () => {
+      trackLaunch(link.dataset.stackLaunch);
+      addRecent(link.dataset.stackLaunch);
+    }));
+    qsa('[data-stack-preview]', body).forEach(btn => btn.addEventListener('click', () => openPreview(btn.dataset.stackPreview)));
+    const launchAll = $('stackLaunchAllBtn');
+    if (launchAll) launchAll.addEventListener('click', () => {
+      api(`/api/stacks/${encodeURIComponent(stack.id)}/click`, { method: 'POST', body: {} }).catch(() => {});
+      let opened = 0;
+      tools.forEach(t => {
+        trackLaunch(t.id);
+        addRecent(t.id);
+        const win = window.open(t.url, '_blank', 'noopener,noreferrer');
+        if (win) opened++;
+      });
+      showToast(`Launching ${tools.length} step${tools.length === 1 ? '' : 's'}${opened < tools.length ? ' — allow popups for all tabs' : ''}.`, 'success');
+    });
+    overlay.classList.add('open');
+    overlay.setAttribute('aria-hidden', 'false');
+    syncBodyLock();
+  }
+
+  function closeStackDrawer() {
+    const overlay = $('stackDrawer');
+    if (!overlay) return;
+    overlay.classList.remove('open');
+    overlay.setAttribute('aria-hidden', 'true');
+    syncBodyLock();
+  }
+
+  // ----------------------------- Split workspace preview -----------------------------
+  function openPreview(toolId) {
+    const tool = state.tools.find(t => t.id === toolId);
+    const overlay = $('previewDrawer');
+    const frame = $('previewFrame');
+    if (!tool || !overlay || !frame) return;
+    const title = $('previewDrawerTitle');
+    const pill = $('previewUrlPill');
+    const external = $('previewOpenExternal');
+    if (title) title.textContent = `${tool.name} — Quick Preview`;
+    if (pill) { pill.textContent = tool.url; pill.title = tool.url; }
+    if (external) {
+      external.href = tool.url;
+      external.onclick = () => { trackLaunch(tool.id); addRecent(tool.id); };
+    }
+    frame.src = tool.url;
+    overlay.classList.add('open');
+    overlay.setAttribute('aria-hidden', 'false');
+    syncBodyLock();
+  }
+
+  function closePreview() {
+    const overlay = $('previewDrawer');
+    const frame = $('previewFrame');
+    if (!overlay) return;
+    overlay.classList.remove('open');
+    overlay.setAttribute('aria-hidden', 'true');
+    if (frame) frame.src = 'about:blank';
+    syncBodyLock();
+  }
+
+  // ----------------------------- Missing tool requests -----------------------------
+  async function submitToolRequest(query) {
+    const q = String(query || '').trim();
+    if (q.length < 2) {
+      showToast('Type what tool or task you need first.', 'error');
+      return false;
+    }
+    try {
+      await api('/api/requests', { method: 'POST', body: { query: q } });
+      state.requestedQueries.add(q.toLowerCase());
+      renderEmptyRequest();
+      if ($('commandPalette') && $('commandPalette').classList.contains('open')) renderPalette();
+      showToast(`Request sent for “${q}”.`, 'success');
+      return true;
+    } catch (err) {
+      showToast(err.message || 'Could not send request.', 'error');
+      return false;
+    }
+  }
+
+  // ----------------------------- Command palette -----------------------------
+  function scrollToSection(id) {
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function paletteActions() {
+    return [
+      {
+        type: 'action',
+        id: 'cmd-no-signup',
+        label: 'Show No-Signup Tools',
+        sub: 'Filter the directory by no-login tools',
+        glyph: '⚡',
+        keywords: 'no signup login required filter',
+        run: () => runPaletteQuick('no_login')
+      },
+      {
+        type: 'action',
+        id: 'cmd-free',
+        label: 'Show 100% Free Tools',
+        sub: 'Only honest free-forever tools',
+        glyph: '◎',
+        keywords: 'free forever pricing filter',
+        run: () => runPaletteQuick('free')
+      },
+      {
+        type: 'action',
+        id: 'cmd-pinned',
+        label: 'Open My Pinned',
+        sub: 'Jump to tools you pinned',
+        glyph: '★',
+        keywords: 'pinned favorites saved',
+        run: () => runPaletteQuick('pinned')
+      },
+      {
+        type: 'action',
+        id: 'cmd-compare',
+        label: 'Compare Selected Tools',
+        sub: 'Open the side-by-side comparison matrix',
+        glyph: '⇄',
+        keywords: 'compare matrix versus',
+        run: () => { closePalette(); openCompareModal(); }
+      },
+      {
+        type: 'action',
+        id: 'cmd-request',
+        label: 'Request a Missing Tool',
+        sub: 'Search, then send a missing tool to the review queue',
+        glyph: '＋',
+        keywords: 'request missing add suggest tool',
+        run: () => {
+          closePalette();
+          scrollToSection('directory');
+          const input = $('searchInput');
+          if (input) { input.focus(); input.select(); }
+          showToast('Search what you need — if nothing matches, request it from the results.');
+        }
+      }
+    ];
+  }
+
+  function runPaletteQuick(quick) {
+    state.quick = quick;
+    if (quick === 'top') state.sort = 'top';
+    if (quick === 'new') state.sort = 'new';
+    const sortSel = $('sortSelect');
+    if (sortSel) sortSel.value = state.sort;
+    resetVisible();
+    applyFilters();
+    renderQuickFilters();
+    renderActiveFilters();
+    renderTools();
+    syncUrlState();
+    closePalette();
+    scrollToSection('directory');
+    showToast(`Filtered: ${QUICK_LABELS[quick] || quick}`);
+  }
+
+  function openPalette(prefill = '') {
+    const overlay = $('commandPalette');
+    const input = $('paletteInput');
+    if (!overlay || !input) return;
+    overlay.classList.add('open');
+    overlay.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('modal-open');
+    state.paletteQuery = prefill;
+    state.paletteIndex = 0;
+    input.value = prefill;
+    renderPalette();
+    setTimeout(() => { input.focus(); input.select(); }, 0);
+  }
+
+  function closePalette() {
+    const overlay = $('commandPalette');
+    if (!overlay) return;
+    overlay.classList.remove('open');
+    overlay.setAttribute('aria-hidden', 'true');
+    syncBodyLock();
+  }
+
+  function getPaletteItems(rawQuery) {
+    const raw = String(rawQuery || '').trim();
+    const lower = raw.toLowerCase();
+    const actions = paletteActions();
+    const items = [];
+
+    if (lower.startsWith('>')) {
+      const cmdQ = lower.slice(1).trim();
+      actions
+        .filter(a => !cmdQ || `${a.label} ${a.keywords}`.toLowerCase().includes(cmdQ))
+        .forEach(a => items.push({ ...a, run: a.run }));
+      return items.slice(0, 10);
+    }
+
+    const actionMatches = actions.filter(a => !lower || `${a.label} ${a.keywords}`.toLowerCase().includes(lower));
+    const terms = lower ? smartSearchTerms(lower) : [];
+    let toolMatches = state.tools.slice();
+    if (lower) {
+      toolMatches = toolMatches.filter(t => {
+        const hay = searchHaystack(t);
+        return terms.some(term => hay.includes(term));
+      });
+    }
+    toolMatches.sort((a, b) => (Number(b.featured) - Number(a.featured)) || (b.trending_score - a.trending_score) || (b.clicks - a.clicks));
+    const topTools = toolMatches.slice(0, lower ? 8 : 5);
+
+    if (lower && !toolMatches.length) {
+      items.push({
+        type: 'action',
+        id: 'cmd-request-current',
+        label: `Request “${raw}”`,
+        sub: 'Send this missing tool to the UseKit review queue',
+        glyph: '＋',
+        run: async () => { await submitToolRequest(raw); closePalette(); }
+      });
+    }
+
+    if (!lower) actions.forEach(a => items.push(a));
+    else if (actionMatches.length && lower.startsWith('>') === false) {
+      // Only show matching actions when the query looks like an action keyword.
+      const actionish = actionMatches.some(a => a.keywords.split(' ').some(k => k.length > 2 && lower.includes(k)));
+      if (actionish && !toolMatches.length) actionMatches.forEach(a => items.push(a));
+    }
+
+    topTools.forEach(t => {
+      items.push({
+        type: 'tool',
+        id: t.id,
+        label: t.name,
+        sub: `${t.category} · ${pricingLabel(t)}${t.no_login ? ' · No login' : ''}`,
+        glyph: (t.name || '?').trim().charAt(0).toUpperCase(),
+        run: () => { closePalette(); openAppModal(t.id); }
+      });
+    });
+
+    const stacks = state.stacks.filter(s => Array.isArray(s.tools) && s.tools.length);
+    const stackMatches = lower
+      ? stacks.filter(s => `${s.title || ''} ${s.description || ''} ${(s.tools || []).map(t => t.name).join(' ')}`.toLowerCase().includes(lower) || (s.tools || []).some(t => terms.some(term => searchHaystack(t).includes(term))))
+      : stacks;
+    stackMatches.slice(0, lower ? 4 : 3).forEach(s => {
+      items.push({
+        type: 'stack',
+        id: s.id,
+        label: s.title,
+        sub: `Workflow stack · ${s.tools.length} steps`,
+        glyph: '▤',
+        run: () => { closePalette(); openStackDrawer(s); }
+      });
+    });
+
+    return items.slice(0, 14);
+  }
+
+  function renderPalette() {
+    const results = $('paletteResults');
+    if (!results) return;
+    const items = getPaletteItems(state.paletteQuery);
+    state.paletteItems = items;
+    if (!items.length) {
+      state.paletteIndex = 0;
+      results.innerHTML = `<div class="palette-empty">No matches for “${escapeHtml(state.paletteQuery)}”. Try <kbd>&gt;</kbd> for actions or search a task like “compress pdf”.</div>`;
+      return;
+    }
+    if (state.paletteIndex >= items.length) state.paletteIndex = 0;
+    if (state.paletteIndex < 0) state.paletteIndex = items.length - 1;
+    results.innerHTML = items.map((item, idx) => `
+      <button type="button" class="palette-item ${idx === state.paletteIndex ? 'active' : ''}" data-palette-index="${idx}" role="option" aria-selected="${idx === state.paletteIndex}">
+        <span class="palette-glyph palette-glyph-${escapeHtml(item.type)}" aria-hidden="true">${escapeHtml(item.glyph || '›')}</span>
+        <span class="palette-item-copy">
+          <span class="palette-item-label">${escapeHtml(item.label)}</span>
+          <span class="palette-item-sub">${escapeHtml(item.sub || '')}</span>
+        </span>
+        <span class="palette-item-type">${escapeHtml(item.type === 'action' ? 'action' : item.type === 'stack' ? 'stack' : 'tool')}</span>
+      </button>
+    `).join('');
+    const active = results.querySelector('.palette-item.active');
+    if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+  }
+
+  function runPaletteIndex(index) {
+    const item = state.paletteItems[index];
+    if (!item || typeof item.run !== 'function') return;
+    item.run();
+  }
+
+  // ----------------------------- Public user toolkit -----------------------------
+  async function loadPublicToolkit(username) {
+    const section = $('publicToolkit');
+    if (!section) return;
+    document.body.classList.add('toolkit-view');
+    section.hidden = false;
+    try {
+      const data = await api(`/api/u/${encodeURIComponent(username)}`, { method: 'GET', headers: {}, credentials: 'omit' });
+      state.toolkitUser = data.user || null;
+      state.toolkitTools = (data.tools || []).map(normalizeTool);
+      for (const t of state.toolkitTools) {
+        if (!state.tools.some(x => x.id === t.id)) state.tools.push(t);
+      }
+      if (state.toolkitUser) document.title = `${state.toolkitUser.name}'s Toolkit — UseKit`;
+    } catch (err) {
+      state.toolkitUser = null;
+      state.toolkitTools = [];
+    }
+    renderToolkit();
+  }
+
+  function renderToolkit() {
+    const section = $('publicToolkit');
+    if (!section || section.hidden) return;
+    const title = $('toolkitTitle');
+    const sub = $('toolkitSub');
+    const chip = $('toolkitCountChip');
+    const grid = $('toolkitGrid');
+    const empty = $('toolkitEmpty');
+    const emptyTitle = $('toolkitEmptyTitle');
+    const emptyText = $('toolkitEmptyText');
+    if (!state.toolkitUser) {
+      if (title) title.textContent = 'Toolkit not found';
+      if (sub) sub.textContent = 'This public toolkit link may have changed or the user has not set a username yet.';
+      if (chip) chip.textContent = '0 tools';
+      if (grid) grid.innerHTML = '';
+      if (empty) empty.hidden = false;
+      if (emptyTitle) emptyTitle.textContent = 'Toolkit not found';
+      if (emptyText) emptyText.textContent = 'Try exploring the full UseKit directory instead.';
+      return;
+    }
+    const user = state.toolkitUser;
+    const tools = state.toolkitTools || [];
+    if (title) title.textContent = `${user.name}'s Public Toolkit`;
+    if (sub) sub.textContent = `@${user.username} · pinned tools curated on UseKit`;
+    if (chip) chip.textContent = `${tools.length} tool${tools.length === 1 ? '' : 's'}`;
+    if (!grid) return;
+    if (!tools.length) {
+      grid.innerHTML = '';
+      if (empty) empty.hidden = false;
+      if (emptyTitle) emptyTitle.textContent = `${user.name} has not pinned any tools yet`;
+      if (emptyText) emptyText.textContent = 'Check back soon, or explore the full directory to build your own toolkit.';
+      return;
+    }
+    if (empty) empty.hidden = true;
+    grid.innerHTML = tools.map(tool => toolCardHtml(tool)).join('');
+    attachLogoFallbacks(grid);
+    bindToolCards(grid);
+    bindPinButtons(grid);
+    bindCompareButtons(grid);
+    bindPreviewButtons(grid);
+  }
+
+  // ----------------------------- Installable PWA -----------------------------
+  function initPWA() {
+    const installBtn = $('installAppBtn');
+    const hideInstall = () => { if (installBtn) installBtn.hidden = true; };
+    if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) hideInstall();
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      state.deferredInstallPrompt = e;
+      if (installBtn) installBtn.hidden = false;
+    });
+    window.addEventListener('appinstalled', () => {
+      state.deferredInstallPrompt = null;
+      hideInstall();
+      showToast('UseKit installed. Enjoy the app!', 'success');
+    });
+    if (installBtn) {
+      installBtn.addEventListener('click', async () => {
+        const prompt = state.deferredInstallPrompt;
+        if (!prompt) { showToast('Use your browser menu to install UseKit.', 'success'); return; }
+        prompt.prompt();
+        try { await prompt.userChoice; } catch { /* ignore */ }
+        state.deferredInstallPrompt = null;
+        hideInstall();
+      });
+    }
+    if ('serviceWorker' in navigator) {
+      const isLocal = ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+      if (window.location.protocol === 'https:' || isLocal) {
+        const register = () => {
+          navigator.serviceWorker.register('/sw.js').catch((err) => console.warn('Service worker registration failed:', err.message));
+        };
+        if (document.readyState === 'complete') register();
+        else window.addEventListener('load', register, { once: true });
+      }
     }
   }
 
@@ -1307,19 +2205,64 @@
     const search = $('searchInput');
     if (search) search.addEventListener('input', debounce((e) => setSearch(e.target.value), 180));
 
+    const paletteInput = $('paletteInput');
+    const paletteResults = $('paletteResults');
+    const paletteOverlay = $('commandPalette');
+    if ($('openPaletteBtn')) $('openPaletteBtn').addEventListener('click', () => openPalette());
+    if (paletteOverlay) paletteOverlay.addEventListener('click', (e) => { if (e.target === paletteOverlay) closePalette(); });
+    if (paletteInput) {
+      paletteInput.addEventListener('input', () => {
+        state.paletteQuery = paletteInput.value;
+        state.paletteIndex = 0;
+        renderPalette();
+      });
+      paletteInput.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (!state.paletteItems.length) return;
+          state.paletteIndex = (state.paletteIndex + 1) % state.paletteItems.length;
+          renderPalette();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (!state.paletteItems.length) return;
+          state.paletteIndex = (state.paletteIndex - 1 + state.paletteItems.length) % state.paletteItems.length;
+          renderPalette();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          runPaletteIndex(state.paletteIndex);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          closePalette();
+        }
+      });
+    }
+    if (paletteResults) paletteResults.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-palette-index]');
+      if (!btn) return;
+      e.preventDefault();
+      runPaletteIndex(Number(btn.dataset.paletteIndex));
+    });
+
     window.addEventListener('keydown', (e) => {
-      if (e.key === '/' && !isFormField(document.activeElement) && search) {
+      const paletteOpen = paletteOverlay && paletteOverlay.classList.contains('open');
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        search.focus();
+        if (paletteOpen) closePalette(); else openPalette();
+        return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && search) {
+      if (e.key === '/' && !paletteOpen && !isFormField(document.activeElement)) {
         e.preventDefault();
-        search.focus();
-        search.select();
+        openPalette();
+        return;
       }
       if (e.key === 'Escape') {
-        if ($('appModal').classList.contains('open')) closeAppModal();
-        if ($('authModal').classList.contains('open')) closeAuthModal();
+        if (paletteOpen) { closePalette(); return; }
+        if ($('previewDrawer') && $('previewDrawer').classList.contains('open')) { closePreview(); return; }
+        if ($('stackDrawer') && $('stackDrawer').classList.contains('open')) { closeStackDrawer(); return; }
+        if ($('compareModal') && $('compareModal').classList.contains('open')) { closeCompareModal(); return; }
+        if ($('appModal') && $('appModal').classList.contains('open')) closeAppModal();
+        if ($('authModal') && $('authModal').classList.contains('open')) closeAuthModal();
         if (document.activeElement === search) search.blur();
       }
     });
@@ -1340,6 +2283,9 @@
       renderTools();
       syncUrlState();
     });
+    [['filterFree', 'free'], ['filterNoLogin', 'no_login'], ['filterNoWatermark', 'no_watermark'], ['filterOpenSource', 'open_source']].forEach(([id, quick]) => {
+      if ($(id)) $(id).addEventListener('click', () => setQuick(quick));
+    });
 
     if ($('btnLoadMore')) $('btnLoadMore').addEventListener('click', () => {
       state.visibleCount += 12;
@@ -1347,9 +2293,21 @@
     });
 
     if ($('btnClearFilters')) $('btnClearFilters').addEventListener('click', clearAllFilters);
+    if ($('btnRequestTool')) $('btnRequestTool').addEventListener('click', async () => {
+      const btn = $('btnRequestTool');
+      if (btn.disabled) return;
+      btn.disabled = true;
+      const ok = await submitToolRequest(state.search.trim());
+      if (!ok) btn.disabled = false;
+    });
 
     if ($('topPrev')) $('topPrev').addEventListener('click', () => $('topAppsRail').scrollBy({ left: -340, behavior: 'smooth' }));
     if ($('topNext')) $('topNext').addEventListener('click', () => $('topAppsRail').scrollBy({ left: 340, behavior: 'smooth' }));
+    if ($('stacksPrev')) $('stacksPrev').addEventListener('click', () => { if ($('stacksRail')) $('stacksRail').scrollBy({ left: -400, behavior: 'smooth' }); });
+    if ($('stacksNext')) $('stacksNext').addEventListener('click', () => { if ($('stacksRail')) $('stacksRail').scrollBy({ left: 400, behavior: 'smooth' }); });
+
+    if ($('compareNowBtn')) $('compareNowBtn').addEventListener('click', openCompareModal);
+    if ($('compareClearBtn')) $('compareClearBtn').addEventListener('click', clearCompare);
 
     if ($('backToTop')) $('backToTop').addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
     if ($('btnClearRecent')) $('btnClearRecent').addEventListener('click', clearRecent);
@@ -1390,6 +2348,13 @@
     if ($('authTabRegister')) $('authTabRegister').addEventListener('click', () => switchAuthTab('register'));
     if ($('loginForm')) $('loginForm').addEventListener('submit', handleLogin);
     if ($('registerForm')) $('registerForm').addEventListener('submit', handleRegister);
+
+    if ($('compareModalClose')) $('compareModalClose').addEventListener('click', closeCompareModal);
+    if ($('compareModal')) $('compareModal').addEventListener('click', (e) => { if (e.target === $('compareModal')) closeCompareModal(); });
+    if ($('stackDrawerClose')) $('stackDrawerClose').addEventListener('click', closeStackDrawer);
+    if ($('stackDrawer')) $('stackDrawer').addEventListener('click', (e) => { if (e.target === $('stackDrawer')) closeStackDrawer(); });
+    if ($('previewBackBtn')) $('previewBackBtn').addEventListener('click', closePreview);
+    if ($('previewDrawer')) $('previewDrawer').addEventListener('click', (e) => { if (e.target === $('previewDrawer')) closePreview(); });
   }
 
   function initSubmitForm() {
@@ -1408,7 +2373,12 @@
     initControls();
     initModals();
     initSubmitForm();
+    initPWA();
     loadRecent();
+
+    const toolkitMatch = location.pathname.match(/^\/u\/([^/]+)\/?$/i);
+    const toolkitUsername = toolkitMatch ? decodeURIComponent(toolkitMatch[1]) : '';
+    if (toolkitUsername) document.body.classList.add('toolkit-view');
 
     const savedView = readStore(VIEW_KEY, 'tf_view_mode');
     if (savedView === 'list' || savedView === 'grid') setView(savedView);
@@ -1417,6 +2387,7 @@
     loadGuestPins();
     await loadMe();
 
+    const stacksPromise = loadStacks();
     try {
       await loadTools();
     } catch (err) {
@@ -1431,11 +2402,13 @@
         `;
       }
     }
+    await stacksPromise;
 
     if ($('searchInput')) $('searchInput').value = state.search;
     if ($('sortSelect')) $('sortSelect').value = state.sort;
     applyFilters();
     renderAll();
+    if (toolkitUsername) await loadPublicToolkit(toolkitUsername);
   }
 
   if (document.readyState === 'loading') {

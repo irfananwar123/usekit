@@ -5,10 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>UseKit — Elevate Your Web Workflow</title>
   <meta name="description" content="UseKit is a calm, curated directory of the best browser-native web tools. Discover, pin, and launch top AI, design, productivity, and developer tools in one click." />
-  <meta name="theme-color" content="#FFFFFF" />
+  <meta name="theme-color" content="#EEF4FF" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="UseKit" />
   <meta property="og:title" content="UseKit — Elevate Your Web Workflow" />
   <meta property="og:description" content="A curated, fast directory of the best web tools. Discover, pin, and launch tools instantly." />
   <meta property="og:type" content="website" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -44,11 +51,21 @@
       <nav class="nav-links" id="mainNav">
         <a href="#top-apps" class="nav-link" data-scroll="top-apps">Top Apps</a>
         <a href="#directory" class="nav-link active" data-scroll="directory">Directory</a>
+        <a href="#stacks" class="nav-link" data-scroll="stacks">Stacks</a>
         <a href="#submit" class="nav-link" data-scroll="submit">Submit Tool</a>
         <a href="#faq" class="nav-link" data-scroll="faq">FAQ</a>
       </nav>
 
       <div class="nav-actions">
+        <button class="cmd-palette-btn" id="openPaletteBtn" type="button" aria-label="Open command palette" title="Search anything (Ctrl+K)">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.7"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          <span class="cmd-palette-label">Search</span>
+          <kbd class="cmd-kbd">⌘K</kbd>
+        </button>
+        <button class="btn btn-soft btn-small install-app-btn" id="installAppBtn" type="button" hidden>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span class="install-label">Install App</span>
+        </button>
         <div class="auth-slot" id="authSlot">
           <button class="btn btn-ghost btn-small" id="btnSignIn">Log in</button>
           <button class="btn btn-white btn-small" id="btnJoin">Sign up</button>
@@ -58,6 +75,32 @@
   </header>
 
   <main id="home">
+    <!-- PUBLIC USER TOOLKIT (/u/:username) -->
+    <section class="toolkit-section" id="publicToolkit" hidden aria-label="Public user toolkit">
+      <div class="container">
+        <div class="toolkit-hero">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Public toolkit</p>
+            <h1 class="toolkit-title" id="toolkitTitle">A curated toolkit</h1>
+            <p class="toolkit-sub" id="toolkitSub">Pinned tools shared on UseKit.</p>
+          </div>
+          <div class="toolkit-hero-actions">
+            <span class="meta-chip" id="toolkitCountChip">0 tools</span>
+            <a class="btn btn-soft btn-small" href="/">Explore all tools</a>
+          </div>
+        </div>
+        <div class="tools-grid" id="toolkitGrid"></div>
+        <div class="empty-state" id="toolkitEmpty" hidden>
+          <div class="empty-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+          </div>
+          <h3 id="toolkitEmptyTitle">Toolkit not found</h3>
+          <p id="toolkitEmptyText">This toolkit link may have changed.</p>
+          <a class="btn btn-dark" href="/">Back to UseKit</a>
+        </div>
+      </div>
+    </section>
+
     <!-- HERO -->
     <section class="hero section" id="heroSection">
       <div class="container hero-grid">
@@ -148,6 +191,31 @@
       </div>
     </section>
 
+    <!-- WORKFLOW STACKS -->
+    <section class="section stacks-section" id="stacks">
+      <div class="container">
+        <div class="section-head section-head-row">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Workflow stacks</p>
+            <h2 class="section-title">Tool chains that <span class="accent-word">work together</span></h2>
+            <p class="section-sub">Curated multi-step bundles. Open a stack to launch every step in order, or jump straight to one tool.</p>
+          </div>
+          <div class="section-head-actions">
+            <button class="icon-btn" id="stacksPrev" aria-label="Scroll stacks left">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M15 19l-7-7 7-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+            <button class="icon-btn" id="stacksNext" aria-label="Scroll stacks right">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="m9 5 7 7-7 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="stacks-rail" id="stacksRail" aria-label="Workflow stacks"></div>
+        <div class="stacks-empty" id="stacksEmpty" hidden>
+          <p class="muted">No workflow stacks published yet. Admins can assemble tool chains from the dashboard.</p>
+        </div>
+      </div>
+    </section>
+
     <!-- FEATURED THIS WEEK -->
     <section class="section featured-section" aria-label="Featured tool">
       <div class="container">
@@ -209,6 +277,14 @@
           </div>
         </div>
 
+        <div class="trust-filter-row" aria-label="Trust filters">
+          <span class="trust-filter-label">Honest filters</span>
+          <button class="pill-filter trust-filter-pill" id="filterFree" data-quick="free"><span class="trust-dot free"></span>Free Forever</button>
+          <button class="pill-filter trust-filter-pill" id="filterNoLogin" data-quick="no_login"><span class="trust-dot login"></span>No Signup Needed</button>
+          <button class="pill-filter trust-filter-pill" id="filterNoWatermark" data-quick="no_watermark"><span class="trust-dot mark"></span>No Watermark</button>
+          <button class="pill-filter trust-filter-pill" id="filterOpenSource" data-quick="open_source"><span class="trust-dot oss"></span>Open Source</button>
+        </div>
+
         <div class="tag-bar" id="tagBar" aria-label="Popular tags"></div>
         <div class="active-filters" id="activeFilters" aria-live="polite"></div>
 
@@ -227,9 +303,19 @@
           <div class="empty-icon" aria-hidden="true">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.5"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           </div>
-          <h3>No tools found</h3>
-          <p>Try a different search, category, or filter. The right tool is probably one click away.</p>
-          <button class="btn btn-soft" id="btnClearFilters">Clear filters</button>
+          <h3 id="emptyStateTitle">No tools found</h3>
+          <p id="emptyStateText">Try a different search, category, or filter. The right tool is probably one click away.</p>
+          <div class="empty-actions">
+            <button class="btn btn-dark" id="btnRequestTool" type="button" hidden>Request This Tool</button>
+            <button class="btn btn-soft" id="btnClearFilters">Clear filters</button>
+          </div>
+          <div class="request-tool-card" id="requestToolCard" hidden>
+            <div class="request-tool-icon" aria-hidden="true">＋</div>
+            <div class="request-tool-copy">
+              <strong>Missing a tool for “<span id="requestToolQuery"></span>”?</strong>
+              <span>Send it to the UseKit review queue and we will look it up.</span>
+            </div>
+          </div>
         </div>
 
         <div class="load-more-wrap" id="loadMoreWrap">
@@ -314,6 +400,24 @@
                   <input type="text" name="tags" class="input" placeholder="ai, writing, free" />
                 </label>
               </div>
+              <div class="form-grid form-grid-3">
+                <label class="field">
+                  <span class="field-label">Pricing</span>
+                  <select name="pricing" class="input">
+                    <option value="free">Free</option>
+                    <option value="freemium">Freemium</option>
+                    <option value="paid">Paid</option>
+                  </select>
+                </label>
+                <div class="field trust-field">
+                  <span class="field-label">Honest details</span>
+                  <div class="trust-checks">
+                    <label class="check"><input type="checkbox" name="no_login" checked /> No login required</label>
+                    <label class="check"><input type="checkbox" name="no_watermark" checked /> No watermark</label>
+                    <label class="check"><input type="checkbox" name="open_source" /> Open source</label>
+                  </div>
+                </div>
+              </div>
               <label class="field">
                 <span class="field-label">Short description *</span>
                 <textarea name="description" class="input textarea" rows="3" placeholder="What does this tool do? Why is it useful?" required maxlength="500"></textarea>
@@ -394,6 +498,7 @@
           <h4>Explore</h4>
           <a href="#top-apps" data-scroll="top-apps">Top Apps</a>
           <a href="#directory" data-scroll="directory">Directory</a>
+          <a href="#stacks" data-scroll="stacks">Workflow Stacks</a>
           <a href="#submit" data-scroll="submit">Submit a Tool</a>
         </div>
         <div class="footer-link-group">
@@ -474,6 +579,76 @@
         </form>
       </div>
     </div>
+  </div>
+
+  <!-- COMPARE FLOATING BAR -->
+  <div class="compare-bar" id="compareBar" hidden>
+    <span class="compare-bar-text" id="compareBarText">0 tools selected</span>
+    <div class="compare-bar-actions">
+      <button class="btn btn-dark btn-small" id="compareNowBtn" type="button">Compare Now <span aria-hidden="true">⇄</span></button>
+      <button class="btn btn-ghost btn-small" id="compareClearBtn" type="button">Clear</button>
+    </div>
+  </div>
+
+  <!-- COMMAND PALETTE -->
+  <div class="modal-overlay palette-overlay" id="commandPalette" aria-hidden="true">
+    <div class="modal palette-modal" role="dialog" aria-modal="true" aria-label="Command palette">
+      <div class="palette-search-row">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.7"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <input id="paletteInput" class="palette-input" type="text" placeholder="Search tools, stacks, or type > for actions..." autocomplete="off" spellcheck="false" aria-controls="paletteResults" aria-autocomplete="list" />
+        <kbd class="palette-esc">Esc</kbd>
+      </div>
+      <div class="palette-results" id="paletteResults" role="listbox" aria-label="Command results"></div>
+      <div class="palette-footer">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+        <span><kbd>↵</kbd> open</span>
+        <span><kbd>Esc</kbd> close</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- COMPARE MODAL -->
+  <div class="modal-overlay" id="compareModal" aria-hidden="true">
+    <div class="modal compare-modal" role="dialog" aria-modal="true" aria-labelledby="compareModalTitle">
+      <button class="modal-close" id="compareModalClose" aria-label="Close comparison">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <div class="compare-modal-body" id="compareModalBody"></div>
+    </div>
+  </div>
+
+  <!-- WORKFLOW STACK DRAWER -->
+  <div class="drawer-overlay" id="stackDrawer" aria-hidden="true">
+    <aside class="drawer-panel stack-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="stackDrawerTitle">
+      <div class="drawer-head">
+        <div>
+          <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Workflow stack</p>
+          <h2 class="drawer-title" id="stackDrawerTitle">Stack</h2>
+        </div>
+        <button class="modal-close drawer-close" id="stackDrawerClose" aria-label="Close stack">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body" id="stackDrawerBody"></div>
+    </aside>
+  </div>
+
+  <!-- SPLIT WORKSPACE PREVIEW DRAWER -->
+  <div class="drawer-overlay preview-overlay" id="previewDrawer" aria-hidden="true">
+    <aside class="drawer-panel preview-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="previewDrawerTitle">
+      <div class="preview-topbar">
+        <button class="btn btn-ghost btn-small" id="previewBackBtn" type="button">← Back</button>
+        <div class="preview-url-pill" id="previewUrlPill" title="Preview URL">about:blank</div>
+        <a class="btn btn-dark btn-small" id="previewOpenExternal" href="#" target="_blank" rel="noopener noreferrer"><span class="preview-external-prefix">Can’t load preview? </span>Open in New Tab <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="preview-subbar">
+        <strong id="previewDrawerTitle">Quick Preview</strong>
+        <span class="muted small">Split workspace · some sites block embedding — use Open in New Tab if the frame stays blank.</span>
+      </div>
+      <div class="preview-frame-wrap">
+        <iframe id="previewFrame" class="preview-frame" title="Tool preview" sandbox="allow-scripts allow-same-origin allow-forms allow-popups" loading="lazy" referrerpolicy="no-referrer" src="about:blank"></iframe>
+      </div>
+    </aside>
   </div>
 
   <div class="toast-wrap" id="toastWrap" aria-live="polite" aria-atomic="true"></div>

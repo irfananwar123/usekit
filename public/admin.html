@@ -4,7 +4,10 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Admin — UseKit</title>
+  <meta name="theme-color" content="#EEF4FF" />
   <meta name="robots" content="noindex,nofollow" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -106,6 +109,22 @@
             </div>
             <label class="field"><span class="field-label">Tags (comma separated)</span><input class="input" name="tags" placeholder="ai, writing, productivity" /></label>
             <label class="field"><span class="field-label">Description *</span><textarea class="input textarea" name="description" rows="3" required maxlength="800" placeholder="What does this tool do?"></textarea></label>
+            <div class="admin-form-grid">
+              <label class="field"><span class="field-label">Pricing</span>
+                <select class="input" name="pricing">
+                  <option value="free">Free</option>
+                  <option value="freemium">Freemium</option>
+                  <option value="paid">Paid</option>
+                </select>
+              </label>
+              <div class="field"><span class="field-label">Honest trust details</span>
+                <div class="check-row">
+                  <label class="check"><input type="checkbox" name="no_login" checked /> No login</label>
+                  <label class="check"><input type="checkbox" name="no_watermark" checked /> No watermark</label>
+                  <label class="check"><input type="checkbox" name="open_source" /> Open source</label>
+                </div>
+              </div>
+            </div>
             <div class="field-row">
               <label class="field"><span class="field-label">Logo URL (optional)</span><input class="input" name="logo" placeholder="https://.../icon.png" /></label>
               <button type="button" class="btn btn-soft" id="autoFetchLogoBtn">Auto-fetch logo</button>
@@ -141,6 +160,53 @@
               <thead><tr><th>Tool</th><th>Category</th><th>Submitted</th><th>Actions</th></tr></thead>
               <tbody id="pendingTableBody">
                 <tr><td colspan="4" class="empty-row">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <!-- Workflow stacks & tool requests -->
+      <div class="admin-grid admin-tools-grid">
+        <section class="panel" id="adminStacksPanel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title-lg">Workflow stacks</h2>
+              <p class="panel-sub">Chain 2–8 tools into a multi-step bundle shown on the storefront.</p>
+            </div>
+            <span class="meta-chip"><span class="meta-dot"></span><span id="adminStackCount">0</span> stacks</span>
+          </div>
+          <form id="addStackForm" class="admin-form" novalidate>
+            <div class="admin-form-grid">
+              <label class="field"><span class="field-label">Stack title *</span><input class="input" name="title" required maxlength="80" placeholder="e.g. Essay research sprint" /></label>
+              <label class="field"><span class="field-label">Short description</span><input class="input" name="description" maxlength="400" placeholder="What does this chain accomplish?" /></label>
+            </div>
+            <div class="field">
+              <span class="field-label">Pick tools in order (at least 2)</span>
+              <div class="stack-tool-pick" id="stackToolPick"><p class="muted small">Loading tools...</p></div>
+            </div>
+            <div class="form-feedback" id="addStackFeedback" aria-live="polite"></div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-dark" id="addStackBtn">Create stack</button>
+              <span class="form-note">Selected tools appear in step order on the storefront.</span>
+            </div>
+          </form>
+          <div class="admin-stack-list" id="adminStacksList"></div>
+        </section>
+
+        <section class="panel" id="adminRequestsPanel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title-lg">Missing tool requests</h2>
+              <p class="panel-sub">Tools visitors searched for and asked UseKit to add.</p>
+            </div>
+            <span class="meta-chip"><span class="meta-dot"></span><span id="adminRequestCount">0</span> open</span>
+          </div>
+          <div class="table-wrap">
+            <table class="admin-table admin-table-narrow">
+              <thead><tr><th>Requested tool / task</th><th>Notes</th><th>Votes</th><th>Requested</th><th>Action</th></tr></thead>
+              <tbody id="requestsTableBody">
+                <tr><td colspan="5" class="empty-row">Loading...</td></tr>
               </tbody>
             </table>
           </div>

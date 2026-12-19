@@ -106,6 +106,22 @@ function parseTags(input) {
     .filter(Boolean)
     .slice(0, 12);
 }
+function parsePricing(value) {
+  const p = safeStr(value, 20).toLowerCase();
+  return ['free', 'freemium', 'paid'].includes(p) ? p : 'free';
+}
+function parseBool(value, fallback = false) {
+  if (value === undefined || value === null || value === '') return fallback;
+  if (typeof value === 'boolean') return value;
+  const s = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'on'].includes(s)) return true;
+  if (['false', '0', 'no', 'off'].includes(s)) return false;
+  return fallback;
+}
+function parseToolIds(value, max = 8) {
+  const raw = Array.isArray(value) ? value : String(value || '').split(',');
+  return [...new Set(raw.map(v => safeStr(v, 80)).filter(Boolean))].slice(0, max);
+}
 function pick(obj, keys) {
   const out = {};
   for (const k of keys) if (obj[k] !== undefined) out[k] = obj[k];
@@ -197,7 +213,7 @@ async function getAuthUser(req) {
   if (!payload) return null;
   const user = await db.getUserById(payload.uid);
   if (!user) return null;
-  return { id: user.id, name: user.name, email: user.email, role: user.role, created_at: user.created_at };
+  return { id: user.id, name: user.name, username: user.username || '', email: user.email, role: user.role, created_at: user.created_at };
 }
 
 async function requireAuth(req, res, next) {
@@ -388,6 +404,80 @@ async function seedToolsIfNeeded() {
   console.log(`[seed] Seeded ${seeds.length} tools.`);
 }
 
+/* ----------------------------- Live uptime / speed health checker ----------------------------- */
+
+async function checkToolHealth(tool) {
+  const url = normalizeUrl(tool && tool.url);
+  if (!url) {
+    const res = { uptime_status: 'unknown', uptime_ms: 0, uptime_checked_at: Date.now() };
+    if (tool && tool.id) await db.updateToolHealth(tool.id, 'unknown', 0);
+    return res;
+  }
+  const started = Date.now();
+  let status = 'offline';
+  let ms = 0;
+  const timeoutFetch = async (method) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      return await fetch(url, {
+        method,
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; UseKitHealth/1.0)',
+          'Accept': '*/*',
+          ...(method === 'GET' ? { Range: 'bytes=0-1023' } : {})
+        }
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    let res;
+    try {
+      res = await timeoutFetch('HEAD');
+      if (res && [405, 501, 403].includes(res.status)) {
+        try { res = await timeoutFetch('GET'); } catch { /* keep HEAD response */ }
+      }
+    } catch {
+      res = await timeoutFetch('GET');
+    }
+    ms = Date.now() - started;
+    if (res && res.status < 500) status = ms > 1500 ? 'slow' : 'online';
+    else status = 'offline';
+  } catch {
+    ms = Date.now() - started;
+    status = 'offline';
+  }
+  await db.updateToolHealth(tool.id, status, ms);
+  return { uptime_status: status, uptime_ms: ms, uptime_checked_at: Date.now() };
+}
+
+let healthCheckBusy = false;
+async function runHealthCheckBatch() {
+  if (healthCheckBusy) return;
+  healthCheckBusy = true;
+  try {
+    const stale = await db.getStaleTools(5, 6 * 60 * 60 * 1000);
+    for (const tool of stale) {
+      try { await checkToolHealth(tool); } catch { /* never block the app for health checks */ }
+    }
+  } catch (e) {
+    console.warn('[health] Batch skipped:', e.message);
+  } finally {
+    healthCheckBusy = false;
+  }
+}
+
+function startHealthChecker() {
+  const boot = setTimeout(() => { runHealthCheckBatch(); }, 4000);
+  if (boot.unref) boot.unref();
+  const interval = setInterval(() => { runHealthCheckBatch(); }, 15 * 60 * 1000);
+  if (interval.unref) interval.unref();
+}
+
 /* ----------------------------- Public API ----------------------------- */
 
 app.get('/api/health', (req, res) => {
@@ -412,7 +502,7 @@ app.post('/api/auth/register', async (req, res) => {
       role: 'user'
     });
     setSessionCookie(res, user.id);
-    res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+    res.json({ user: { id: user.id, name: user.name, username: user.username, email: user.email, role: user.role } });
   } catch (e) {
     console.error('Register error:', e);
     res.status(500).json({ error: 'Could not create account.' });
@@ -429,7 +519,7 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password.' });
     }
     setSessionCookie(res, user.id);
-    res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
+    res.json({ user: { id: user.id, name: user.name, username: user.username, email: user.email, role: user.role } });
   } catch (e) {
     console.error('Login error:', e);
     res.status(500).json({ error: 'Login failed.' });
@@ -462,6 +552,14 @@ function toolCard(t) {
     is_new: !!t.is_new,
     trending_score: Number(t.trending_score || 0),
     clicks: Number(t.clicks || 0),
+    pricing: parsePricing(t.pricing),
+    no_login: parseBool(t.no_login, true),
+    no_watermark: parseBool(t.no_watermark, true),
+    open_source: parseBool(t.open_source, false),
+    uptime_status: ['online', 'slow', 'offline', 'unknown'].includes(String(t.uptime_status || '')) ? t.uptime_status : 'unknown',
+    uptime_ms: Number(t.uptime_ms || 0),
+    uptime_checked_at: Number(t.uptime_checked_at || 0),
+    submitted_by: t.submitted_by || null,
     created_at: t.created_at
   };
 }
@@ -526,7 +624,11 @@ app.post('/api/tools/submit', requireAuth, async (req, res) => {
       is_new: true,
       trending_score: 50,
       status: 'pending',
-      submitted_by: req.user.id
+      submitted_by: req.user.id,
+      pricing: parsePricing(req.body.pricing),
+      no_login: parseBool(req.body.no_login, true),
+      no_watermark: parseBool(req.body.no_watermark, true),
+      open_source: parseBool(req.body.open_source, false)
     });
     res.json({ ok: true, tool: toolCard(tool), message: 'Tool submitted for review. An admin will approve it shortly.' });
   } catch (e) {
@@ -624,6 +726,107 @@ app.post('/api/pins/:toolId', requireAuth, async (req, res) => {
   }
 });
 
+/* ----------------------------- Workflow Stacks (public) ----------------------------- */
+
+app.get('/api/stacks', async (req, res) => {
+  try {
+    const [stacks, tools] = await Promise.all([
+      db.listStacks(),
+      db.listTools({ status: 'approved' })
+    ]);
+    const byId = new Map(tools.map(t => [t.id, toolCard(t)]));
+    res.json({
+      stacks: stacks.map(s => ({
+        ...s,
+        tools: (s.tool_ids || []).map(id => byId.get(id)).filter(Boolean)
+      }))
+    });
+  } catch (e) {
+    console.error('List stacks error:', e);
+    res.status(500).json({ error: 'Failed to load workflow stacks.' });
+  }
+});
+
+app.post('/api/stacks/:id/click', async (req, res) => {
+  try {
+    const stack = await db.getStackById(req.params.id);
+    if (!stack) return res.status(404).json({ error: 'Stack not found.' });
+    const clicks = await db.incrementStackClicks(stack.id);
+    res.json({ ok: true, clicks });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to track stack launch.' });
+  }
+});
+
+/* ----------------------------- Missing-tool requests (public) ----------------------------- */
+
+app.post('/api/requests', async (req, res) => {
+  try {
+    const query = safeStr(req.body.query, 160);
+    const notes = safeStr(req.body.notes, 500);
+    if (query.length < 2) return res.status(400).json({ error: 'Tell us which tool or task you are looking for.' });
+    const auth = await getAuthUser(req);
+    const request = await db.createToolRequest({ query, notes, user_id: auth ? auth.id : null });
+    res.json({ ok: true, request, message: 'Request sent to the UseKit team.' });
+  } catch (e) {
+    console.error('Create tool request error:', e);
+    res.status(500).json({ error: 'Could not send your request.' });
+  }
+});
+
+/* ----------------------------- Public user toolkits ----------------------------- */
+
+app.get('/api/u/:username', async (req, res) => {
+  try {
+    const user = await db.getUserByUsername(req.params.username);
+    if (!user) return res.status(404).json({ error: 'Toolkit not found.' });
+    const [pinIds, tools] = await Promise.all([
+      db.getUserPins(user.id),
+      db.listTools({ status: 'approved' })
+    ]);
+    const byId = new Map(tools.map(t => [t.id, toolCard(t)]));
+    const pinnedTools = pinIds.map(id => byId.get(id)).filter(Boolean);
+    res.json({
+      user: { name: user.name, username: user.username, created_at: user.created_at },
+      tools: pinnedTools
+    });
+  } catch (e) {
+    console.error('Public toolkit error:', e);
+    res.status(500).json({ error: 'Failed to load toolkit.' });
+  }
+});
+
+/* ----------------------------- Creator embed badge (SVG) ----------------------------- */
+
+app.get('/badge/:slug.svg', async (req, res) => {
+  try {
+    const tool = await db.getToolBySlug(req.params.slug);
+    if (!tool || tool.status !== 'approved') return res.status(404).type('text/plain').send('Badge not found');
+    const reviews = await db.listReviewsByTool(tool.id);
+    let rating = 4.9;
+    if (reviews.length) {
+      const avg = reviews.reduce((s, r) => s + Number(r.rating || 0), 0) / reviews.length;
+      rating = Math.round(((avg + 4.9 * 5) / (reviews.length + 5)) * 10) / 10;
+    }
+    const name = escapeHtml(String(tool.name || 'Tool').slice(0, 24));
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="280" height="58" viewBox="0 0 280 58" role="img" aria-label="Featured on UseKit, rated ${rating} out of 5">
+  <rect x="1" y="1" width="278" height="56" rx="14" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <rect x="10" y="11" width="36" height="36" rx="11" fill="#0B0F19"/>
+  <path d="M19 20v8a9 9 0 0 0 18 0v-8" fill="none" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+  <circle cx="38" cy="19" r="2.4" fill="#2563EB"/>
+  <text x="56" y="24" font-family="'Plus Jakarta Sans',Inter,Arial,sans-serif" font-size="12.5" font-weight="700" fill="#0B0F19">Featured on UseKit</text>
+  <text x="56" y="42" font-family="Inter,Arial,sans-serif" font-size="11" fill="#64748B">${name} · ★ ${rating.toFixed(1)}</text>
+  <path d="m258 18 2.6 5.3 5.9.8-4.3 4.2 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.2 5.9-.8z" fill="#2563EB"/>
+</svg>`;
+    res.set('Content-Type', 'image/svg+xml; charset=utf-8');
+    res.set('Cache-Control', 'public, max-age=3600');
+    res.send(svg);
+  } catch (e) {
+    console.error('Badge error:', e);
+    res.status(500).type('text/plain').send('Error');
+  }
+});
+
 /* ----------------------------- Admin API ----------------------------- */
 
 app.get('/api/admin/summary', requireAdmin, async (req, res) => {
@@ -666,7 +869,11 @@ app.post('/api/admin/tools', requireAdmin, async (req, res) => {
     const tool = await db.createTool({
       name, url, description, category, tags, logo, badge, featured, is_new, trending_score,
       status: 'approved',
-      submitted_by: req.user.id
+      submitted_by: req.user.id,
+      pricing: parsePricing(req.body.pricing),
+      no_login: parseBool(req.body.no_login, true),
+      no_watermark: parseBool(req.body.no_watermark, true),
+      open_source: parseBool(req.body.open_source, false)
     });
     res.json({ ok: true, tool });
   } catch (e) {
@@ -695,6 +902,10 @@ app.put('/api/admin/tools/:id', requireAdmin, async (req, res) => {
     if (req.body.is_new !== undefined) patch.is_new = !!req.body.is_new;
     if (req.body.status !== undefined) patch.status = safeStr(req.body.status, 20);
     if (req.body.trending_score !== undefined) patch.trending_score = Math.max(0, Math.min(100, Number(req.body.trending_score || 0)));
+    if (req.body.pricing !== undefined) patch.pricing = parsePricing(req.body.pricing);
+    if (req.body.no_login !== undefined) patch.no_login = parseBool(req.body.no_login, true);
+    if (req.body.no_watermark !== undefined) patch.no_watermark = parseBool(req.body.no_watermark, true);
+    if (req.body.open_source !== undefined) patch.open_source = parseBool(req.body.open_source, false);
     if (req.body.logo !== undefined) {
       const logo = safeStr(req.body.logo, 1000);
       patch.logo = logo ? (normalizeUrl(logo) || '') : '';
@@ -748,6 +959,68 @@ app.post('/api/admin/tools/:id/approve', requireAdmin, async (req, res) => {
     res.json({ ok: true, tool });
   } catch (e) {
     res.status(500).json({ error: 'Failed to approve tool.' });
+  }
+});
+
+app.post('/api/admin/tools/:id/check-health', requireAdmin, async (req, res) => {
+  try {
+    const tool = await db.getToolById(req.params.id);
+    if (!tool) return res.status(404).json({ error: 'Tool not found.' });
+    const health = await checkToolHealth(tool);
+    res.json({ ok: true, health });
+  } catch (e) {
+    console.error('Health check error:', e);
+    res.status(500).json({ error: 'Health check failed.' });
+  }
+});
+
+/* ----------------------------- Admin: Workflow Stacks ----------------------------- */
+
+app.post('/api/admin/stacks', requireAdmin, async (req, res) => {
+  try {
+    const title = safeStr(req.body.title, 80);
+    const description = safeStr(req.body.description, 400);
+    const tool_ids = parseToolIds(req.body.tool_ids, 8);
+    if (title.length < 3) return res.status(400).json({ error: 'Stack title must be at least 3 characters.' });
+    if (tool_ids.length < 2) return res.status(400).json({ error: 'Choose at least two tools for a workflow stack.' });
+    const existing = await db.listTools({});
+    const validIds = new Set(existing.map(t => t.id));
+    const missing = tool_ids.filter(id => !validIds.has(id));
+    if (missing.length) return res.status(400).json({ error: 'One or more selected tools no longer exist.' });
+    const stack = await db.createStack({ title, description, tool_ids });
+    res.json({ ok: true, stack });
+  } catch (e) {
+    console.error('Admin create stack error:', e);
+    res.status(500).json({ error: 'Failed to create workflow stack.' });
+  }
+});
+
+app.delete('/api/admin/stacks/:id', requireAdmin, async (req, res) => {
+  try {
+    await db.deleteStack(req.params.id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to delete workflow stack.' });
+  }
+});
+
+/* ----------------------------- Admin: Tool Requests ----------------------------- */
+
+app.get('/api/admin/requests', requireAdmin, async (req, res) => {
+  try {
+    const requests = await db.listToolRequests();
+    res.json({ requests });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load tool requests.' });
+  }
+});
+
+app.delete('/api/admin/requests/:id', requireAdmin, async (req, res) => {
+  try {
+    await db.deleteToolRequest(req.params.id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to delete tool request.' });
   }
 });
 
@@ -855,6 +1128,8 @@ function renderToolPage(tool, baseUrl) {
   const tags = Array.isArray(tool.tags) ? tool.tags : [];
   const letter = escapeHtml((tool.name || '?').slice(0, 1).toUpperCase());
   const domain = getDomain(tool.url);
+  const badgeUrl = `${baseUrl}/badge/${encodeURIComponent(tool.slug)}.svg`;
+  const embedSnippet = `<a href="${pageUrl}" target="_blank" rel="noopener" title="Featured on UseKit">\n  <img src="${badgeUrl}" alt="Featured on UseKit — ${String(tool.name || '').replace(/"/g, '&quot;')}" height="40" />\n</a>`;
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'WebApplication',
@@ -875,6 +1150,10 @@ function renderToolPage(tool, baseUrl) {
   <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(desc)}" />
   <meta name="robots" content="index,follow" />
+  <meta name="theme-color" content="#EEF4FF" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <link rel="canonical" href="${escapeHtml(pageUrl)}" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="UseKit" />
@@ -956,6 +1235,24 @@ function renderToolPage(tool, baseUrl) {
         <p>${escapeHtml(tool.description || 'No description provided yet.')}</p>
         <p class="muted">Listed on <a href="/" class="inline-link">UseKit</a>, the calm home for web tools. Discover more in the <a class="inline-link" href="/?category=${encodeURIComponent(tool.category || '')}">${escapeHtml(tool.category || 'directory')}</a> category.</p>
       </div>
+      <div class="tool-detail-note creator-note">
+        <details class="embed-box" id="creatorEmbed">
+          <summary>
+            <span>Creator Embed Badge</span>
+            <span class="embed-summary-hint">Copy HTML badge</span>
+          </summary>
+          <div class="embed-box-body">
+            <div class="embed-preview">
+              <img src="${escapeHtml(badgeUrl)}" alt="Featured on UseKit — ${escapeHtml(tool.name)}" class="embed-preview-img" loading="lazy" decoding="async" />
+            </div>
+            <pre class="embed-snippet" id="ssrEmbedSnippet">${escapeHtml(embedSnippet)}</pre>
+            <div class="embed-actions">
+              <button class="btn btn-dark btn-small" id="ssrCopyEmbed" type="button">Copy HTML Badge</button>
+              <span class="muted small">Links back to ${escapeHtml(tool.name)} on UseKit.</span>
+            </div>
+          </div>
+        </details>
+      </div>
     </div>
   </main>
   <footer class="site-footer simple-footer">
@@ -976,6 +1273,22 @@ function renderToolPage(tool, baseUrl) {
             fetch(clickUrl, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', credentials:'include', keepalive:true }).catch(function(){});
           }
         });
+      }
+      var copyBtn = document.getElementById('ssrCopyEmbed');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', function(){
+          var pre = document.getElementById('ssrEmbedSnippet');
+          var text = pre ? pre.textContent : '';
+          function done(){ copyBtn.textContent = 'Copied ✓'; setTimeout(function(){ copyBtn.textContent = 'Copy HTML Badge'; }, 1800); }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(function(){ window.prompt('Copy HTML badge:', text); });
+          } else {
+            window.prompt('Copy HTML badge:', text);
+          }
+        });
+      }
+      if ('serviceWorker' in navigator && location.protocol === 'https:') {
+        window.addEventListener('load', function(){ navigator.serviceWorker.register('/sw.js').catch(function(){}); });
       }
     })();
   </script>
@@ -1024,6 +1337,11 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+// Public user toolkit URLs (/u/:username) are rendered by the storefront app.
+app.get('/u/:username', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
 // 404 fallback for unknown API
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'Not found.' });
@@ -1061,6 +1379,7 @@ async function start() {
   await seedToolsIfNeeded();
   app.listen(PORT, () => {
     console.log(`[server] UseKit running on http://localhost:${PORT} (db: ${db.mode})`);
+    startHealthChecker();
   });
 }
 

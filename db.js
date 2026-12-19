@@ -52,7 +52,9 @@ function emptyJsonDb() {
     tools: [],
     reviews: [],
     user_pins: [],
-    review_votes: []
+    review_votes: [],
+    stacks: [],
+    tool_requests: []
   };
 }
 
@@ -74,6 +76,8 @@ function readJsonDb() {
     parsed.reviews = parsed.reviews || [];
     parsed.user_pins = parsed.user_pins || [];
     parsed.review_votes = parsed.review_votes || [];
+    parsed.stacks = parsed.stacks || [];
+    parsed.tool_requests = parsed.tool_requests || [];
     return parsed;
   } catch (e) {
     console.error('[db] Failed to read JSON DB, recreating:', e.message);
@@ -90,6 +94,35 @@ function writeJsonDb(db) {
   fs.renameSync(tmp, JSON_DB_PATH);
 }
 
+function toBool(v, fallback = false) {
+  if (v === undefined || v === null || v === '') return fallback;
+  if (typeof v === 'boolean') return v;
+  const s = String(v).trim().toLowerCase();
+  if (['true', '1', 'yes', 'on'].includes(s)) return true;
+  if (['false', '0', 'no', 'off'].includes(s)) return false;
+  return fallback;
+}
+
+function normalizePricing(v) {
+  const p = String(v || '').trim().toLowerCase();
+  return ['free', 'freemium', 'paid'].includes(p) ? p : 'free';
+}
+
+function normalizeUptime(v) {
+  const s = String(v || '').trim().toLowerCase();
+  return ['online', 'slow', 'offline', 'unknown'].includes(s) ? s : 'unknown';
+}
+
+function baseUsername(name, email) {
+  const source = String(name || '').trim() || String(email || '').split('@')[0] || 'user';
+  const base = slugify(source).replace(/-+/g, '-').slice(0, 28).replace(/-+$/g, '');
+  return base || 'user';
+}
+
+function normalizeUsername(v) {
+  return String(v || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 32);
+}
+
 function normalizeToolRow(t) {
   let tags = t.tags;
   if (typeof tags === 'string') {
@@ -102,8 +135,28 @@ function normalizeToolRow(t) {
     featured: !!t.featured,
     is_new: !!t.is_new,
     trending_score: Number(t.trending_score || 0),
+    pricing: normalizePricing(t.pricing),
+    no_login: toBool(t.no_login, true),
+    no_watermark: toBool(t.no_watermark, true),
+    open_source: toBool(t.open_source, false),
+    uptime_status: normalizeUptime(t.uptime_status),
+    uptime_ms: Number(t.uptime_ms || 0),
+    uptime_checked_at: Number(t.uptime_checked_at || 0),
     created_at: t.created_at || nowISO(),
     updated_at: t.updated_at || t.created_at || nowISO()
+  };
+}
+
+function normalizeStackRow(s) {
+  let toolIds = s.tool_ids;
+  if (typeof toolIds === 'string') {
+    try { toolIds = JSON.parse(toolIds); } catch { toolIds = []; }
+  }
+  return {
+    ...s,
+    tool_ids: Array.isArray(toolIds) ? toolIds.filter(Boolean) : [],
+    clicks: Number(s.clicks || 0),
+    created_at: s.created_at || nowISO()
   };
 }
 
@@ -117,6 +170,23 @@ async function pgQuery(text, params = []) {
   } finally {
     client.release();
   }
+}
+
+async function pgUsernameTaken(username, excludeId = null) {
+  const r = excludeId
+    ? await pgQuery('SELECT 1 FROM users WHERE LOWER(username) = LOWER($1) AND id <> $2 LIMIT 1', [username, excludeId])
+    : await pgQuery('SELECT 1 FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1', [username]);
+  return r.rowCount > 0;
+}
+
+async function makeUniqueUsername(base, excludeId = null) {
+  const clean = normalizeUsername(base) || 'user';
+  let candidate = clean;
+  let n = 2;
+  while (await pgUsernameTaken(candidate, excludeId)) {
+    candidate = `${clean.slice(0, 26)}-${n++}`;
+  }
+  return candidate;
 }
 
 async function initPg() {
@@ -201,8 +271,38 @@ async function initPg() {
     );
   `);
 
+  await pgQuery(`
+    CREATE TABLE IF NOT EXISTS stacks (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      tool_ids TEXT NOT NULL DEFAULT '[]',
+      clicks INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await pgQuery(`
+    CREATE TABLE IF NOT EXISTS tool_requests (
+      id TEXT PRIMARY KEY,
+      query TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      user_id TEXT,
+      votes INTEGER NOT NULL DEFAULT 1,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
   // Additive repair for tables created by older/partial schema versions.
   // These never delete or rewrite existing values.
+  try {
+    await pgQuery('ALTER TABLE users ADD COLUMN IF NOT EXISTS username TEXT');
+  } catch (e) {
+    console.warn('[db] Could not add users.username:', e.message);
+  }
+
   const toolColumns = [
     ['url', "TEXT NOT NULL DEFAULT ''"],
     ['description', "TEXT NOT NULL DEFAULT ''"],
@@ -216,6 +316,13 @@ async function initPg() {
     ['clicks', 'INTEGER NOT NULL DEFAULT 0'],
     ['status', "TEXT NOT NULL DEFAULT 'approved'"],
     ['submitted_by', 'TEXT'],
+    ['pricing', "TEXT NOT NULL DEFAULT 'free'"],
+    ['no_login', 'BOOLEAN NOT NULL DEFAULT TRUE'],
+    ['no_watermark', 'BOOLEAN NOT NULL DEFAULT TRUE'],
+    ['open_source', 'BOOLEAN NOT NULL DEFAULT FALSE'],
+    ['uptime_status', "TEXT NOT NULL DEFAULT 'unknown'"],
+    ['uptime_ms', 'INTEGER NOT NULL DEFAULT 0'],
+    ['uptime_checked_at', 'BIGINT NOT NULL DEFAULT 0'],
     ['created_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
     ['updated_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()']
   ];
@@ -225,6 +332,49 @@ async function initPg() {
     } catch (e) {
       console.warn('[db] Could not add tools.' + col + ':', e.message);
     }
+  }
+
+  const stackColumns = [
+    ['slug', "TEXT NOT NULL DEFAULT ''"],
+    ['title', "TEXT NOT NULL DEFAULT ''"],
+    ['description', "TEXT NOT NULL DEFAULT ''"],
+    ['tool_ids', "TEXT NOT NULL DEFAULT '[]'"],
+    ['clicks', 'INTEGER NOT NULL DEFAULT 0'],
+    ['created_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()']
+  ];
+  for (const [col, def] of stackColumns) {
+    try {
+      await pgQuery(`ALTER TABLE stacks ADD COLUMN IF NOT EXISTS ${col} ${def}`);
+    } catch (e) {
+      console.warn('[db] Could not add stacks.' + col + ':', e.message);
+    }
+  }
+
+  const requestColumns = [
+    ['notes', "TEXT NOT NULL DEFAULT ''"],
+    ['user_id', 'TEXT'],
+    ['votes', 'INTEGER NOT NULL DEFAULT 1'],
+    ['status', "TEXT NOT NULL DEFAULT 'open'"],
+    ['created_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()']
+  ];
+  for (const [col, def] of requestColumns) {
+    try {
+      await pgQuery(`ALTER TABLE tool_requests ADD COLUMN IF NOT EXISTS ${col} ${def}`);
+    } catch (e) {
+      console.warn('[db] Could not add tool_requests.' + col + ':', e.message);
+    }
+  }
+
+  // Backfill URL-safe usernames for existing accounts before adding the unique index.
+  try {
+    const missing = await pgQuery(`SELECT id, name, email FROM users WHERE username IS NULL OR TRIM(username) = ''`);
+    for (const row of missing.rows) {
+      const uname = await makeUniqueUsername(baseUsername(row.name, row.email), row.id);
+      await pgQuery('UPDATE users SET username = $1 WHERE id = $2', [uname, row.id]);
+    }
+    await pgQuery('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username)');
+  } catch (e) {
+    console.warn('[db] Username backfill warning:', e.message);
   }
 
   const reviewColumns = [
@@ -260,7 +410,20 @@ const db = {
       await initPg();
     } else {
       ensureDataDir();
-      readJsonDb(); // creates file if missing
+      const j = readJsonDb(); // creates file if missing
+      let changed = false;
+      const used = new Set(j.users.map(u => normalizeUsername(u.username)).filter(Boolean));
+      for (const u of j.users) {
+        if (u.username) continue;
+        const base = baseUsername(u.name, u.email);
+        let candidate = base;
+        let n = 2;
+        while (used.has(candidate)) candidate = `${base.slice(0, 26)}-${n++}`;
+        u.username = candidate;
+        used.add(candidate);
+        changed = true;
+      }
+      if (changed) writeJsonDb(j);
       console.log('[db] Local JSON DB ready at', JSON_DB_PATH);
     }
   },
@@ -285,19 +448,44 @@ const db = {
     return j.users.find(u => u.id === id) || null;
   },
 
+  async getUserByUsername(username) {
+    const uname = normalizeUsername(username);
+    if (!uname) return null;
+    if (USE_PG) {
+      const r = await pgQuery('SELECT id, name, username, role, created_at FROM users WHERE LOWER(username) = LOWER($1) LIMIT 1', [uname]);
+      return r.rows[0] || null;
+    }
+    const j = readJsonDb();
+    const u = j.users.find(x => String(x.username || '').toLowerCase() === uname);
+    return u ? { id: u.id, name: u.name, username: u.username, role: u.role, created_at: u.created_at } : null;
+  },
+
   async createUser({ name, email, password_hash, role = 'user' }) {
+    const cleanName = String(name).trim();
+    const cleanEmail = String(email).toLowerCase().trim();
+    const base = baseUsername(cleanName, cleanEmail);
+    let username = base;
+    if (USE_PG) {
+      username = await makeUniqueUsername(base);
+    } else {
+      const j = readJsonDb();
+      let n = 2;
+      const used = new Set(j.users.map(u => normalizeUsername(u.username)).filter(Boolean));
+      while (used.has(username)) username = `${base.slice(0, 26)}-${n++}`;
+    }
     const user = {
       id: uid('usr_'),
-      name: String(name).trim(),
-      email: String(email).toLowerCase().trim(),
+      name: cleanName,
+      username,
+      email: cleanEmail,
       password_hash,
       role,
       created_at: nowISO()
     };
     if (USE_PG) {
       await pgQuery(
-        `INSERT INTO users (id, name, email, password_hash, role, created_at) VALUES ($1,$2,$3,$4,$5,$6)`,
-        [user.id, user.name, user.email, user.password_hash, user.role, user.created_at]
+        `INSERT INTO users (id, name, username, email, password_hash, role, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [user.id, user.name, user.username, user.email, user.password_hash, user.role, user.created_at]
       );
       return user;
     }
@@ -309,12 +497,12 @@ const db = {
 
   async listUsers() {
     if (USE_PG) {
-      const r = await pgQuery(`SELECT id, name, email, role, created_at FROM users ORDER BY created_at DESC`);
+      const r = await pgQuery(`SELECT id, name, username, email, role, created_at FROM users ORDER BY created_at DESC`);
       return r.rows;
     }
     const j = readJsonDb();
     return j.users
-      .map(u => ({ id: u.id, name: u.name, email: u.email, role: u.role, created_at: u.created_at }))
+      .map(u => ({ id: u.id, name: u.name, username: u.username || baseUsername(u.name, u.email), email: u.email, role: u.role, created_at: u.created_at }))
       .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
   },
 
@@ -404,14 +592,21 @@ const db = {
       clicks: Number(data.clicks || 0),
       status: data.status || 'approved',
       submitted_by: data.submitted_by || null,
+      pricing: normalizePricing(data.pricing),
+      no_login: toBool(data.no_login, true),
+      no_watermark: toBool(data.no_watermark, true),
+      open_source: toBool(data.open_source, false),
+      uptime_status: normalizeUptime(data.uptime_status),
+      uptime_ms: Number(data.uptime_ms || 0),
+      uptime_checked_at: Number(data.uptime_checked_at || 0),
       created_at: nowISO(),
       updated_at: nowISO()
     };
     if (USE_PG) {
       await pgQuery(
-        `INSERT INTO tools (id,name,slug,url,description,category,tags,logo,badge,featured,is_new,trending_score,clicks,status,submitted_by,created_at,updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-        [tool.id, tool.name, tool.slug, tool.url, tool.description, tool.category, JSON.stringify(tool.tags), tool.logo, tool.badge, tool.featured, tool.is_new, tool.trending_score, tool.clicks, tool.status, tool.submitted_by, tool.created_at, tool.updated_at]
+        `INSERT INTO tools (id,name,slug,url,description,category,tags,logo,badge,featured,is_new,trending_score,clicks,status,submitted_by,pricing,no_login,no_watermark,open_source,uptime_status,uptime_ms,uptime_checked_at,created_at,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+        [tool.id, tool.name, tool.slug, tool.url, tool.description, tool.category, JSON.stringify(tool.tags), tool.logo, tool.badge, tool.featured, tool.is_new, tool.trending_score, tool.clicks, tool.status, tool.submitted_by, tool.pricing, tool.no_login, tool.no_watermark, tool.open_source, tool.uptime_status, tool.uptime_ms, tool.uptime_checked_at, tool.created_at, tool.updated_at]
       );
       return tool;
     }
@@ -434,10 +629,14 @@ const db = {
         next.slug = slug;
       }
       if (patch.tags !== undefined) next.tags = Array.isArray(patch.tags) ? patch.tags : existing.tags;
+      next.pricing = patch.pricing !== undefined ? normalizePricing(patch.pricing) : normalizePricing(existing.pricing);
+      next.no_login = patch.no_login !== undefined ? toBool(patch.no_login, true) : toBool(existing.no_login, true);
+      next.no_watermark = patch.no_watermark !== undefined ? toBool(patch.no_watermark, true) : toBool(existing.no_watermark, true);
+      next.open_source = patch.open_source !== undefined ? toBool(patch.open_source, false) : toBool(existing.open_source, false);
       next.updated_at = nowISO();
       await pgQuery(
-        `UPDATE tools SET name=$2, slug=$3, url=$4, description=$5, category=$6, tags=$7, logo=$8, badge=$9, featured=$10, is_new=$11, trending_score=$12, clicks=$13, status=$14, updated_at=$15 WHERE id=$1`,
-        [id, next.name, next.slug, next.url, next.description, next.category, JSON.stringify(next.tags || []), next.logo || '', next.badge || '', !!next.featured, !!next.is_new, Number(next.trending_score || 0), Number(next.clicks || 0), next.status || 'approved', next.updated_at]
+        `UPDATE tools SET name=$2, slug=$3, url=$4, description=$5, category=$6, tags=$7, logo=$8, badge=$9, featured=$10, is_new=$11, trending_score=$12, clicks=$13, status=$14, updated_at=$15, pricing=$16, no_login=$17, no_watermark=$18, open_source=$19 WHERE id=$1`,
+        [id, next.name, next.slug, next.url, next.description, next.category, JSON.stringify(next.tags || []), next.logo || '', next.badge || '', !!next.featured, !!next.is_new, Number(next.trending_score || 0), Number(next.clicks || 0), next.status || 'approved', next.updated_at, next.pricing, next.no_login, next.no_watermark, next.open_source]
       );
       return await this.getToolById(id);
     }
@@ -454,6 +653,10 @@ const db = {
       next.slug = slug;
     }
     if (patch.tags !== undefined) next.tags = Array.isArray(patch.tags) ? patch.tags : (existing.tags || []);
+    next.pricing = patch.pricing !== undefined ? normalizePricing(patch.pricing) : normalizePricing(existing.pricing);
+    next.no_login = patch.no_login !== undefined ? toBool(patch.no_login, true) : toBool(existing.no_login, true);
+    next.no_watermark = patch.no_watermark !== undefined ? toBool(patch.no_watermark, true) : toBool(existing.no_watermark, true);
+    next.open_source = patch.open_source !== undefined ? toBool(patch.open_source, false) : toBool(existing.open_source, false);
     next.updated_at = nowISO();
     j.tools[idx] = next;
     writeJsonDb(j);
@@ -773,6 +976,171 @@ const db = {
     j.user_pins.push({ user_id: userId, tool_id: toolId, created_at: nowISO() });
     writeJsonDb(j);
     return { pinned: true };
+  },
+
+  /* ---------- Health checks ---------- */
+  async getStaleTools(limit = 5, maxAgeMs = 6 * 60 * 60 * 1000) {
+    const cutoff = Date.now() - Number(maxAgeMs || 0);
+    if (USE_PG) {
+      const r = await pgQuery(
+        `SELECT * FROM tools
+         WHERE status = 'approved' AND url <> '' AND COALESCE(uptime_checked_at, 0) < $1
+         ORDER BY uptime_checked_at ASC NULLS FIRST, created_at ASC
+         LIMIT $2`,
+        [cutoff, Number(limit) || 5]
+      );
+      return r.rows.map(normalizeToolRow);
+    }
+    const j = readJsonDb();
+    return j.tools
+      .map(normalizeToolRow)
+      .filter(t => t.status === 'approved' && t.url && Number(t.uptime_checked_at || 0) < cutoff)
+      .sort((a, b) => Number(a.uptime_checked_at || 0) - Number(b.uptime_checked_at || 0))
+      .slice(0, Number(limit) || 5);
+  },
+
+  async updateToolHealth(id, status, ms) {
+    const cleanStatus = normalizeUptime(status);
+    const cleanMs = Math.max(0, Math.round(Number(ms || 0)));
+    const checkedAt = Date.now();
+    if (USE_PG) {
+      await pgQuery(
+        'UPDATE tools SET uptime_status = $2, uptime_ms = $3, uptime_checked_at = $4 WHERE id = $1',
+        [id, cleanStatus, cleanMs, checkedAt]
+      );
+      return { uptime_status: cleanStatus, uptime_ms: cleanMs, uptime_checked_at: checkedAt };
+    }
+    const j = readJsonDb();
+    const tool = j.tools.find(t => t.id === id);
+    if (!tool) return null;
+    tool.uptime_status = cleanStatus;
+    tool.uptime_ms = cleanMs;
+    tool.uptime_checked_at = checkedAt;
+    writeJsonDb(j);
+    return { uptime_status: cleanStatus, uptime_ms: cleanMs, uptime_checked_at: checkedAt };
+  },
+
+  /* ---------- Workflow Stacks ---------- */
+  async listStacks() {
+    if (USE_PG) {
+      const r = await pgQuery('SELECT * FROM stacks ORDER BY created_at DESC');
+      return r.rows.map(normalizeStackRow);
+    }
+    const j = readJsonDb();
+    return j.stacks.slice().map(normalizeStackRow).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  },
+
+  async getStackById(id) {
+    if (USE_PG) {
+      const r = await pgQuery('SELECT * FROM stacks WHERE id = $1 LIMIT 1', [id]);
+      return r.rows[0] ? normalizeStackRow(r.rows[0]) : null;
+    }
+    const j = readJsonDb();
+    const s = j.stacks.find(x => x.id === id);
+    return s ? normalizeStackRow(s) : null;
+  },
+
+  async stackSlugExists(slug) {
+    if (USE_PG) {
+      const r = await pgQuery('SELECT 1 FROM stacks WHERE slug = $1 LIMIT 1', [slug]);
+      return r.rowCount > 0;
+    }
+    return readJsonDb().stacks.some(s => s.slug === slug);
+  },
+
+  async createStack({ title, description = '', tool_ids = [], slug = '' }) {
+    const baseSlug = slugify(slug || title || 'stack');
+    let finalSlug = baseSlug;
+    let n = 2;
+    while (await this.stackSlugExists(finalSlug)) finalSlug = `${baseSlug}-${n++}`;
+    const stack = {
+      id: uid('stk_'),
+      slug: finalSlug,
+      title: String(title || '').trim(),
+      description: String(description || '').trim(),
+      tool_ids: Array.isArray(tool_ids) ? tool_ids.filter(Boolean) : [],
+      clicks: 0,
+      created_at: nowISO()
+    };
+    if (USE_PG) {
+      await pgQuery(
+        'INSERT INTO stacks (id, slug, title, description, tool_ids, clicks, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [stack.id, stack.slug, stack.title, stack.description, JSON.stringify(stack.tool_ids), stack.clicks, stack.created_at]
+      );
+      return stack;
+    }
+    const j = readJsonDb();
+    j.stacks.push(stack);
+    writeJsonDb(j);
+    return stack;
+  },
+
+  async deleteStack(id) {
+    if (USE_PG) {
+      await pgQuery('DELETE FROM stacks WHERE id = $1', [id]);
+      return true;
+    }
+    const j = readJsonDb();
+    j.stacks = j.stacks.filter(s => s.id !== id);
+    writeJsonDb(j);
+    return true;
+  },
+
+  async incrementStackClicks(id) {
+    if (USE_PG) {
+      const r = await pgQuery('UPDATE stacks SET clicks = clicks + 1 WHERE id = $1 RETURNING clicks', [id]);
+      return r.rows[0] ? Number(r.rows[0].clicks) : 0;
+    }
+    const j = readJsonDb();
+    const s = j.stacks.find(x => x.id === id);
+    if (!s) return 0;
+    s.clicks = Number(s.clicks || 0) + 1;
+    writeJsonDb(j);
+    return s.clicks;
+  },
+
+  /* ---------- Tool Requests ---------- */
+  async listToolRequests() {
+    if (USE_PG) {
+      const r = await pgQuery('SELECT * FROM tool_requests ORDER BY created_at DESC');
+      return r.rows.map(x => ({ ...x, votes: Number(x.votes || 0) }));
+    }
+    const j = readJsonDb();
+    return j.tool_requests.slice().map(x => ({ ...x, votes: Number(x.votes || 0) })).sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+  },
+
+  async createToolRequest({ query, notes = '', user_id = null }) {
+    const req = {
+      id: uid('req_'),
+      query: String(query || '').trim(),
+      notes: String(notes || '').trim(),
+      user_id: user_id || null,
+      votes: 1,
+      status: 'open',
+      created_at: nowISO()
+    };
+    if (USE_PG) {
+      await pgQuery(
+        'INSERT INTO tool_requests (id, query, notes, user_id, votes, status, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [req.id, req.query, req.notes, req.user_id, req.votes, req.status, req.created_at]
+      );
+      return req;
+    }
+    const j = readJsonDb();
+    j.tool_requests.push(req);
+    writeJsonDb(j);
+    return req;
+  },
+
+  async deleteToolRequest(id) {
+    if (USE_PG) {
+      await pgQuery('DELETE FROM tool_requests WHERE id = $1', [id]);
+      return true;
+    }
+    const j = readJsonDb();
+    j.tool_requests = j.tool_requests.filter(r => r.id !== id);
+    writeJsonDb(j);
+    return true;
   },
 
   /* ---------- Stats ---------- */
