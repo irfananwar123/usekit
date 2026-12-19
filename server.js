@@ -582,6 +582,8 @@ function toolCard(t) {
     is_my_tool: !!t.is_my_tool,
     source_type: t.source_type || 'manual',
     reports_count: Number(t.reports_count || 0),
+    upvotes: Number(t.upvotes || 0),
+    trust_score: seo.computeTrustScore(t),
     created_at: t.created_at
   };
 }
@@ -923,6 +925,33 @@ app.post('/api/tools/:id/report', async (req, res) => {
   } catch (e) {
     console.error('Report tool error:', e);
     res.status(500).json({ error: 'Could not send your report.' });
+  }
+});
+
+// Product Hunt style upvotes. Signed-in users get one persistent vote per tool;
+// guests are tracked in localStorage by the client (no anonymous DB writes).
+app.post('/api/tools/:id/upvote', async (req, res) => {
+  try {
+    const tool = await db.getToolById(req.params.id);
+    if (!tool || tool.status !== 'approved') return res.status(404).json({ error: 'Tool not found.' });
+    const auth = await getAuthUser(req);
+    if (!auth) {
+      return res.status(401).json({ error: 'Sign in to save your upvote.', requiresAuth: true, upvotes: Number(tool.upvotes || 0) });
+    }
+    const result = await db.upvoteTool(auth.id, tool.id);
+    res.json({ ok: true, ...result });
+  } catch (e) {
+    console.error('Upvote error:', e);
+    res.status(500).json({ error: 'Could not record upvote.' });
+  }
+});
+
+app.get('/api/upvotes', requireAuth, async (req, res) => {
+  try {
+    const upvoted = await db.getUserUpvotes(req.user.id);
+    res.json({ upvoted });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load upvotes.' });
   }
 });
 
@@ -1275,6 +1304,17 @@ app.post('/api/admin/scrape-logo', requireAdmin, async (req, res) => {
   }
 });
 
+// Admin: auto-generate SEO tags/category from the current form values.
+app.post('/api/admin/seo-tags', requireAdmin, (req, res) => {
+  const name = safeStr(req.body.name, 120);
+  const description = safeStr(req.body.description, 800);
+  const url = normalizeUrl(req.body.url) || safeStr(req.body.url, 300);
+  const keywords = safeStr(req.body.keywords, 400);
+  if (!name && !description) return res.status(400).json({ error: 'Add a name or description first.' });
+  const result = seo.autoGenerateSeoTags(name, description, url, keywords);
+  res.json({ ok: true, ...result });
+});
+
 // Admin: users
 app.get('/api/admin/users', requireAdmin, async (req, res) => {
   try {
@@ -1309,6 +1349,19 @@ app.delete('/api/admin/reviews/:id', requireAdmin, async (req, res) => {
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: 'Failed to delete review.' });
+  }
+});
+
+// Admin: post an "Official Reply" under a review.
+app.put('/api/admin/reviews/:id/reply', requireAdmin, async (req, res) => {
+  try {
+    const reply = safeStr(req.body.reply, 1000);
+    const saved = await db.setReviewReply(req.params.id, reply);
+    if (!saved) return res.status(404).json({ error: 'Review not found.' });
+    res.json({ ok: true, admin_reply: reply });
+  } catch (e) {
+    console.error('Review reply error:', e);
+    res.status(500).json({ error: 'Failed to save reply.' });
   }
 });
 

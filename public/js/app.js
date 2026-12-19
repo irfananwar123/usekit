@@ -38,7 +38,12 @@
     officialTools: [],
     pinFolders: new Map(),
     pinFolderFilter: '',
-    qrSvg: ''
+    qrSvg: '',
+    upvoted: new Set(),
+    bentoTab: 'featured',
+    wizardRole: 'student',
+    wizardGoal: 'save_time',
+    wizardStack: []
   };
 
   const INITIAL_VISIBLE = 12;
@@ -46,6 +51,9 @@
   const RECENT_KEY = 'usekit_recent_tools';
   const PINS_KEY = 'usekit_guest_pins';
   const VIEW_KEY = 'usekit_view_mode';
+  const UPVOTES_KEY = 'usekit_upvotes';
+  const SCRATCH_KEY = 'usekit_scratchpad';
+  const POMODORO_SECONDS = 25 * 60;
 
   const INTENT_SYNONYMS = {
     'pdf smaller': ['compress', 'pdf', 'shrink', 'optimize', 'convert'],
@@ -85,6 +93,56 @@
     convert: { search: 'convert', stackTerms: ['convert', 'converter', 'file'] },
     my_tools: { quick: 'my_tools', stackTerms: ['official', 'usekit'] }
   };
+
+  // Smart role + goal matrix used by the "Build My Stack" wizard.
+  const WIZARD_MATRIX = {
+    student: {
+      label: 'Student',
+      goals: {
+        save_time: ['notes', 'pdf', 'writing', 'productivity'],
+        media: ['pdf', 'video', 'image', 'convert'],
+        writing: ['writing', 'essay', 'ai', 'notes'],
+        code: ['code', 'json', 'developer', 'student']
+      }
+    },
+    developer: {
+      label: 'Developer',
+      goals: {
+        save_time: ['developer', 'productivity', 'json', 'code'],
+        media: ['image', 'video', 'convert', 'compress'],
+        writing: ['writing', 'docs', 'ai', 'notes'],
+        code: ['code', 'json', 'developer', 'regex']
+      }
+    },
+    designer: {
+      label: 'Designer',
+      goals: {
+        save_time: ['design', 'productivity', 'image', 'color'],
+        media: ['image', 'photo', 'video', 'compress'],
+        writing: ['writing', 'ai', 'design', 'docs'],
+        code: ['code', 'design', 'json', 'developer']
+      }
+    },
+    creator: {
+      label: 'Creator',
+      goals: {
+        save_time: ['video', 'productivity', 'image', 'writing'],
+        media: ['video', 'image', 'audio', 'convert'],
+        writing: ['writing', 'ai', 'essay', 'notes'],
+        code: ['code', 'design', 'json', 'developer']
+      }
+    },
+    marketer: {
+      label: 'Marketer',
+      goals: {
+        save_time: ['marketing', 'seo', 'productivity', 'writing'],
+        media: ['image', 'video', 'design', 'convert'],
+        writing: ['writing', 'copywriting', 'ai', 'seo'],
+        code: ['seo', 'json', 'developer', 'code']
+      }
+    }
+  };
+  const WIZARD_GOAL_LABELS = { save_time: 'Save Time', media: 'Edit Media & PDF', writing: 'Write & Research', code: 'Build Code' };
 
   // ----------------------------- Helpers -----------------------------
   const $ = (id) => document.getElementById(id);
@@ -702,6 +760,7 @@
       const data = await api('/api/auth/login', { method: 'POST', body: { email, password } });
       state.user = data.user;
       renderAuthSlot();
+      loadUpvotes();
       await syncPinsFromServer(true);
       await loadMyTools();
       closeAuthModal();
@@ -732,6 +791,7 @@
       state.user = data.user;
       await migrateGuestPins();
       renderAuthSlot();
+      loadUpvotes();
       await syncPinsFromServer(true);
       await loadMyTools();
       closeAuthModal();
@@ -751,6 +811,7 @@
     try { await api('/api/auth/logout', { method: 'POST', body: {} }); } catch { /* ignore */ }
     state.user = null;
     loadGuestPins();
+    loadUpvotes();
     renderAuthSlot();
     await loadMyTools();
     renderTools();
@@ -813,6 +874,75 @@
       if (state.activeToolId === toolId) renderAppModal(toolId);
       if (state.toolkitUser) renderToolkit();
     }
+  }
+
+  // ----------------------------- Upvotes -----------------------------
+  function loadUpvotes() {
+    if (state.user) {
+      api('/api/upvotes', { method: 'GET', headers: {} })
+        .then(data => {
+          state.upvoted = new Set(data.upvoted || []);
+          renderTools();
+          renderTopApps();
+        })
+        .catch(() => {});
+      return;
+    }
+    try {
+      const raw = readStore(UPVOTES_KEY);
+      const arr = raw ? JSON.parse(raw) : [];
+      state.upvoted = new Set(Array.isArray(arr) ? arr : []);
+    } catch { state.upvoted = new Set(); }
+  }
+
+  function saveGuestUpvotes() {
+    writeStore(UPVOTES_KEY, JSON.stringify([...state.upvoted]));
+  }
+
+  async function toggleUpvote(toolId) {
+    const tool = state.tools.find(t => t.id === toolId);
+    if (!tool) return;
+    if (state.user) {
+      try {
+        const data = await api(`/api/tools/${encodeURIComponent(toolId)}/upvote`, { method: 'POST', body: {} });
+        if (data.upvoted) state.upvoted.add(toolId); else state.upvoted.delete(toolId);
+        tool.upvotes = Number(data.upvotes || 0);
+        renderTools();
+        renderTopApps();
+        if (state.activeToolId === toolId) renderAppModal(toolId);
+        showToast(data.upvoted ? 'Upvoted!' : 'Upvote removed.');
+      } catch (err) {
+        showToast(err.message || 'Could not upvote.', 'error');
+      }
+      return;
+    }
+    if (state.upvoted.has(toolId)) {
+      state.upvoted.delete(toolId);
+      tool.upvotes = Math.max(0, Number(tool.upvotes || 0) - 1);
+    } else {
+      state.upvoted.add(toolId);
+      tool.upvotes = Number(tool.upvotes || 0) + 1;
+      showToast('Upvoted! Sign in to keep it forever.');
+    }
+    saveGuestUpvotes();
+    renderTools();
+    renderTopApps();
+    if (state.activeToolId === toolId) renderAppModal(toolId);
+  }
+
+  function upvotePillHtml(tool) {
+    const active = state.upvoted.has(tool.id);
+    return `<button class="upvote-pill ${active ? 'active' : ''}" data-upvote-id="${escapeHtml(tool.id)}" type="button" aria-pressed="${active}" aria-label="${active ? 'Remove upvote from' : 'Upvote'} ${escapeHtml(tool.name)}" title="Upvote">
+      <span class="upvote-arrow" aria-hidden="true">▲</span><span class="upvote-count">${formatCompact(Number(tool.upvotes || 0))}</span>
+    </button>`;
+  }
+
+  function bindUpvoteButtons(root) {
+    qsa('[data-upvote-id]', root).forEach(btn => btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleUpvote(btn.dataset.upvoteId);
+    }));
   }
 
   // ----------------------------- Pin folders & bookmarks export -----------------------------
@@ -1116,6 +1246,8 @@
       is_my_tool: !!t.is_my_tool,
       source_type: t.source_type || 'manual',
       reports_count: Number(t.reports_count || 0),
+      upvotes: Number(t.upvotes || 0),
+      trust_score: Number(t.trust_score === undefined || t.trust_score === null ? 92 : t.trust_score),
       created_at: t.created_at || null,
       _realReviews: null
     };
@@ -1195,6 +1327,8 @@
     switch (sort) {
       case 'top':
         return (b.clicks - a.clicks) || (b.trending_score - a.trending_score) || (rb - ra);
+      case 'upvotes':
+        return (b.upvotes - a.upvotes) || (b.clicks - a.clicks) || (rb - ra);
       case 'new':
         return (Number(b.is_new) - Number(a.is_new)) || (new Date(b.created_at || 0) - new Date(a.created_at || 0)) || (b.trending_score - a.trending_score);
       case 'az':
@@ -1320,6 +1454,7 @@
     renderQuickFilters();
     renderActiveFilters();
     renderStats();
+    renderHeroBento();
     renderStacks();
     renderFeatured();
     renderTopApps();
@@ -1342,6 +1477,67 @@
     setText('metricUsers', formatNumber(users));
     setText('metricTools', formatNumber(toolsCount));
     setText('metricCategories', formatNumber(new Set(state.tools.map(t => t.category)).size));
+  }
+
+  function renderHeroBento() {
+    const body = $('heroBentoBody');
+    if (!body) return;
+    const tab = state.bentoTab;
+    qsa('[data-bento-tab]').forEach(btn => {
+      const active = btn.dataset.bentoTab === tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    const metric = (num, label) => `<div class="mini-metric"><span class="mini-metric-num">${num}</span><span class="mini-metric-plus">+</span><span class="mini-metric-label">${label}</span></div>`;
+
+    if (tab === 'official') {
+      const tools = state.officialTools.slice(0, 3);
+      body.innerHTML = `
+        <p class="mini-desc">Official tools made by the UseKit team.</p>
+        <div class="bento-list">
+          ${tools.length
+            ? tools.map(t => `<button class="bento-list-item" data-bento-open="${escapeHtml(t.id)}" type="button"><span class="bento-list-dot" aria-hidden="true">✦</span><span class="bento-list-name">${escapeHtml(t.name)}</span><span class="bento-list-arrow" aria-hidden="true">↗</span></button>`).join('')
+            : '<p class="muted small">No official tools published yet.</p>'}
+        </div>
+        <div class="bento-foot"><a class="link-btn" href="/my-tools" id="bentoMyToolsLink">See all My Tools →</a></div>
+      `;
+      const link = $('bentoMyToolsLink');
+      if (link && apiBase()) link.setAttribute('href', '/?view=my-tools');
+    } else if (tab === 'trending') {
+      const tools = state.tools.slice()
+        .sort((a, b) => (b.upvotes - a.upvotes) || (b.trending_score - a.trending_score))
+        .slice(0, 3);
+      body.innerHTML = `
+        <p class="mini-desc">Rising today - the most upvoted tools right now.</p>
+        <div class="bento-list">
+          ${tools.map(t => `<button class="bento-list-item" data-bento-open="${escapeHtml(t.id)}" type="button"><span class="bento-list-dot trending" aria-hidden="true">▲</span><span class="bento-list-name">${escapeHtml(t.name)}</span><span class="bento-list-count">▲ ${formatCompact(t.upvotes)}</span></button>`).join('')}
+        </div>
+        <div class="bento-foot"><button class="link-btn" data-bento-sort="upvotes" type="button">Sort directory by Most Upvoted →</button></div>
+      `;
+    } else {
+      const tool = featuredTool();
+      const r = tool ? ratingForTool(tool) : null;
+      body.innerHTML = `
+        <p class="mini-desc">${tool ? escapeHtml((tool.description || '').slice(0, 140)) : 'Every tool is reviewed, safe to launch, and runs right in your browser.'}</p>
+        ${tool ? `<div class="bento-featured" data-bento-open="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)}">
+          <span class="bento-featured-name">${escapeHtml(tool.name)}</span>
+          <span class="bento-featured-meta"><span class="star" aria-hidden="true">★</span>${r.avg.toFixed(1)} · <span aria-hidden="true">▲</span> ${formatCompact(tool.upvotes)}</span>
+        </div>` : ''}
+        ${metric(formatNumber(state.tools.length), 'Available tools')}
+      `;
+    }
+
+    qsa('[data-bento-open]', body).forEach(el => {
+      const open = () => openAppModal(el.dataset.bentoOpen);
+      el.addEventListener('click', open);
+      el.addEventListener('keydown', (e) => {
+        if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); }
+      });
+    });
+    qsa('[data-bento-sort]', body).forEach(btn => btn.addEventListener('click', () => {
+      setSort(btn.dataset.bentoSort || 'upvotes');
+      scrollToSection('directory');
+    }));
   }
 
   function renderFeatured() {
@@ -1451,10 +1647,11 @@
       const label = QUICK_LABELS[state.quick] || state.quick;
       chips.push(`<span class="active-filter-chip">${escapeHtml(label)} <button data-clear="quick" aria-label="Clear filter">×</button></span>`);
     }
-    wrap.innerHTML = chips.join('');
+    wrap.innerHTML = chips.join('') + (chips.length > 1 ? `<button class="active-filter-clear" data-clear="all" type="button">Clear All</button>` : '');
     qsa('[data-clear]', wrap).forEach(btn => {
       btn.addEventListener('click', () => {
         const k = btn.dataset.clear;
+        if (k === 'all') { clearAllFilters(); return; }
         if (k === 'category') state.category = 'All';
         if (k === 'tag') state.tag = '';
         if (k === 'search') { state.search = ''; if ($('searchInput')) $('searchInput').value = ''; }
@@ -1471,19 +1668,26 @@
     const rail = $('topAppsRail');
     if (!rail) return;
     const top = state.tools.slice()
-      .sort((a, b) => (b.clicks - a.clicks) || (b.trending_score - a.trending_score))
+      .sort((a, b) => (b.upvotes - a.upvotes) || (b.clicks - a.clicks) || (b.trending_score - a.trending_score))
       .slice(0, 8);
+    const topUpvotedId = top.length ? top.slice().sort((a, b) => b.upvotes - a.upvotes)[0].id : '';
     rail.innerHTML = top.map((tool, idx) => {
       const r = ratingForTool(tool);
       const rank = idx + 1;
       const rankClass = rank <= 3 ? `rank-${rank}` : '';
-      const badge = tool.is_new
-        ? '<span class="mini-badge new">NEW</span>'
-        : (tool.badge ? `<span class="mini-badge">${escapeHtml(tool.badge)}</span>` : '');
+      const badge = tool.is_my_tool
+        ? '<span class="mini-badge official">OFFICIAL</span>'
+        : tool.is_new
+          ? '<span class="mini-badge new">NEW</span>'
+          : (tool.badge ? `<span class="mini-badge">${escapeHtml(tool.badge)}</span>` : '');
+      const upvotedFlag = tool.id === topUpvotedId && tool.upvotes > 0
+        ? '<span class="top-upvoted-flag">▲ Most upvoted</span>'
+        : '';
       return `
         <article class="top-app-card" data-tool-id="${escapeHtml(tool.id)}" tabindex="0" role="button" aria-label="Open ${escapeHtml(tool.name)} details">
           <div class="top-app-top">
             <span class="rank-badge ${rankClass}">#${rank}</span>
+            ${upvotedFlag}
             ${badge}
           </div>
           <div class="top-app-main">
@@ -1497,13 +1701,17 @@
           <p class="top-app-desc">${escapeHtml(tool.description)}</p>
           <div class="top-app-footer">
             <span class="rating-line"><span class="star" aria-hidden="true">★</span>${r.avg.toFixed(1)} <span class="rating-count">(${formatNumber(r.count)})</span></span>
-            <span class="muted">${formatCompact(weeklyUsersFor(tool, r))} weekly</span>
+            <span class="top-app-footer-actions">
+              ${upvotePillHtml(tool)}
+              <span class="muted">${formatCompact(weeklyUsersFor(tool, r))} weekly</span>
+            </span>
           </div>
         </article>
       `;
     }).join('');
     attachLogoFallbacks(rail);
     bindToolCards(rail);
+    bindUpvoteButtons(rail);
   }
 
   function renderTools() {
@@ -1532,6 +1740,7 @@
     bindPinButtons(grid);
     bindCompareButtons(grid);
     bindPreviewButtons(grid);
+    bindUpvoteButtons(grid);
 
     if (loadMoreWrap) loadMoreWrap.style.display = list.length > state.visibleCount ? 'flex' : 'none';
   }
@@ -1596,6 +1805,7 @@
             </div>
           </div>
           <div class="card-actions">
+            ${upvotePillHtml(tool)}
             <button class="preview-mini-btn" data-preview-id="${escapeHtml(tool.id)}" type="button" title="Quick Preview">Quick Preview</button>
             <button class="compare-toggle ${comparing ? 'active' : ''}" data-compare-id="${escapeHtml(tool.id)}" aria-label="${comparing ? 'Remove from compare' : 'Add to compare'} ${escapeHtml(tool.name)}" aria-pressed="${comparing ? 'true' : 'false'}" title="Compare tool (up to 3)">⇄</button>
             <button class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-id="${escapeHtml(tool.id)}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(tool.name)}" aria-pressed="${pinned ? 'true' : 'false'}" title="${pinned ? 'Unpin' : 'Pin'}">
@@ -1796,6 +2006,8 @@
             <div class="detail-trust-item"><span class="detail-trust-label">Community</span><strong>${tool.submitted_by ? 'User submitted' : 'Curated'}</strong></div>
           </div>
 
+          ${trustCardHtml(tool)}
+
           <details class="embed-box" id="embedBox">
             <summary>
               <span>Creator Embed Badge</span>
@@ -1822,10 +2034,12 @@
         </div>
       </div>
       ${officialPromoHtml(tool)}
+      ${similarToolsHtml(tool)}
     `;
 
     attachLogoFallbacks($('appModalBody'));
     bindPromoActions($('appModalBody'));
+    qsa('[data-similar-open]', $('appModalBody')).forEach(btn => btn.addEventListener('click', () => openAppModal(btn.dataset.similarOpen)));
 
     const reportBtn = $('modalReportBtn');
     if (reportBtn) reportBtn.addEventListener('click', () => reportTool(tool.id));
@@ -2164,6 +2378,7 @@
       ['Star rating', t => { const r = ratingForTool(t); return `<span class="compare-rating"><span class="star" aria-hidden="true">★</span> ${r.avg.toFixed(1)} <span class="muted">(${formatNumber(r.count)})</span></span>`; }],
       ['Weekly users', t => { const r = ratingForTool(t); return `<strong>${formatNumber(weeklyUsersFor(t, r))}</strong>`; }],
       ['Live uptime & speed', t => `<span class="compare-uptime">${escapeHtml(uptimeText(t))}</span>`],
+      ['Trust & privacy', t => `<span class="compare-trust"><strong>${Number(t.trust_score || 0)}</strong>/100</span>`],
       ['Category', t => escapeHtml(t.category || 'Other')],
       ['Launch', t => `<a class="btn btn-dark btn-small compare-launch-btn" href="${escapeHtml(t.url)}" target="_blank" rel="noopener noreferrer" data-compare-launch="${escapeHtml(t.id)}">Launch <span aria-hidden="true">↗</span></a>`]
     ];
@@ -2723,6 +2938,7 @@
     bindPinButtons(grid);
     bindCompareButtons(grid);
     bindPreviewButtons(grid);
+    bindUpvoteButtons(grid);
   }
 
   // ----------------------------- Installable PWA -----------------------------
@@ -2991,6 +3207,235 @@
   function setFooterYear() {
     const el = $('footerYear');
     if (el) el.textContent = String(new Date().getFullYear());
+  }
+
+  // ----------------------------- Smart role & goal stack builder -----------------------------
+  function pickWizardTools(role, goal) {
+    const terms = (WIZARD_MATRIX[role] && WIZARD_MATRIX[role].goals[goal]) || [];
+    const chosen = [];
+    const chosenIds = new Set();
+    for (const term of terms) {
+      if (chosen.length >= 4) break;
+      const best = state.tools
+        .filter(t => !chosenIds.has(t.id))
+        .map(t => {
+          const hay = searchHaystack(t);
+          if (!hay.includes(term.toLowerCase())) return { t, score: 0 };
+          let score = 3;
+          if (t.is_my_tool) score += 0.5;
+          score += Math.min(2, Number(t.upvotes || 0) / 50);
+          if (t.status === 'approved') score += 0.2;
+          return { t, score };
+        })
+        .filter(x => x.score > 0)
+        .sort((a, b) => b.score - a.score)[0];
+      if (best) { chosen.push(best.t); chosenIds.add(best.t.id); }
+    }
+    if (chosen.length < 4) {
+      const fallback = state.tools.slice()
+        .sort((a, b) => (b.upvotes - a.upvotes) || (b.trending_score - a.trending_score))
+        .filter(t => !chosenIds.has(t.id));
+      for (const t of fallback) {
+        if (chosen.length >= 4) break;
+        chosen.push(t);
+        chosenIds.add(t.id);
+      }
+    }
+    return chosen.slice(0, 4);
+  }
+
+  function renderWizard() {
+    qsa('[data-wizard-role]').forEach(btn => {
+      const active = btn.dataset.wizardRole === state.wizardRole;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    qsa('[data-wizard-goal]').forEach(btn => {
+      const active = btn.dataset.wizardGoal === state.wizardGoal;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+    state.wizardStack = pickWizardTools(state.wizardRole, state.wizardGoal);
+    const wrap = $('wizardResult');
+    if (!wrap) return;
+    const roleLabel = (WIZARD_MATRIX[state.wizardRole] || {}).label || state.wizardRole;
+    const goalLabel = WIZARD_GOAL_LABELS[state.wizardGoal] || state.wizardGoal;
+    wrap.innerHTML = `
+      <div class="wizard-result-head">
+        <span class="wizard-result-kicker">Your ${escapeHtml(roleLabel)} stack · ${escapeHtml(goalLabel)}</span>
+        <span class="meta-chip">${state.wizardStack.length} tools</span>
+      </div>
+      <ol class="wizard-steps">
+        ${state.wizardStack.map((t, i) => `
+          <li class="wizard-step">
+            <span class="wizard-step-num">${i + 1}</span>
+            ${iconMarkup(t, 'tool-icon wizard-step-icon')}
+            <div class="wizard-step-info"><strong>${escapeHtml(t.name)}</strong><span class="muted small">${escapeHtml(t.category || '')}</span></div>
+            <a class="btn-xs btn-xs-primary" href="${escapeHtml(t.url)}" target="_blank" rel="noopener noreferrer" data-wizard-launch="${escapeHtml(t.id)}">Launch ↗</a>
+          </li>`).join('')}
+      </ol>
+    `;
+    attachLogoFallbacks(wrap);
+    qsa('[data-wizard-launch]', wrap).forEach(a => a.addEventListener('click', () => {
+      trackLaunch(a.dataset.wizardLaunch);
+      addRecent(a.dataset.wizardLaunch);
+    }));
+  }
+
+  function openStackWizard() {
+    const overlay = $('stackWizard');
+    if (!overlay) return;
+    overlay.classList.add('open');
+    overlay.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('modal-open');
+    renderWizard();
+  }
+
+  function closeStackWizard() {
+    const overlay = $('stackWizard');
+    if (!overlay) return;
+    overlay.classList.remove('open');
+    overlay.setAttribute('aria-hidden', 'true');
+    syncBodyLock();
+  }
+
+  async function saveWizardStackToPins() {
+    let saved = 0;
+    for (const t of state.wizardStack) {
+      if (state.pins.has(t.id)) continue;
+      if (state.user) {
+        try {
+          const data = await api(`/api/pins/${encodeURIComponent(t.id)}`, { method: 'POST', body: { folder_name: 'Work' } });
+          state.pins = new Set(data.pins || []);
+          if (Array.isArray(data.pin_details)) state.pinFolders = new Map(data.pin_details.map(p => [p.tool_id, p.folder_name || 'General']));
+          saved++;
+        } catch { /* keep going */ }
+      } else {
+        state.pins.add(t.id);
+        saved++;
+      }
+    }
+    if (!state.user) saveGuestPins();
+    renderTools();
+    renderTopApps();
+    renderPinFolders();
+    showToast(saved ? `Saved ${saved} tool(s) to your Pinned folder "Work".` : 'These tools are already pinned.', 'success');
+  }
+
+  // ----------------------------- Trust score card -----------------------------
+  function trustCardHtml(tool) {
+    const score = Math.max(0, Math.min(100, Number(tool.trust_score || 0)));
+    const level = score >= 85 ? 'Verified' : score >= 65 ? 'Good' : 'Caution';
+    const isHttps = /^https:\/\//i.test(tool.url || '');
+    const uptimeLabel = tool.uptime_status === 'online' ? 'Fast live uptime'
+      : tool.uptime_status === 'slow' ? 'Responds slowly'
+        : tool.uptime_status === 'offline' ? 'Offline right now'
+          : 'Uptime not checked yet';
+    const rows = [
+      [isHttps, 'HTTPS secure link'],
+      [tool.uptime_status === 'online' || tool.uptime_status === 'slow', uptimeLabel],
+      [!!tool.no_login, 'No login required'],
+      [!!tool.no_watermark, 'No watermark']
+    ];
+    return `
+      <div class="trust-card">
+        <div class="trust-card-head">
+          <div class="trust-score-ring ${score >= 85 ? 'high' : score >= 65 ? 'mid' : 'low'}">
+            <span class="trust-score-num">${score}<span class="trust-score-max">/100</span></span>
+          </div>
+          <div class="trust-card-copy">
+            <span class="trust-card-kicker">Trust &amp; privacy score</span>
+            <strong class="trust-card-level">${level}</strong>
+            <span class="muted small">Scored from SSL, live speed, login and watermark signals - never paid placement.</span>
+          </div>
+        </div>
+        <div class="trust-meter" role="img" aria-label="Trust score ${score} out of 100"><span class="trust-meter-fill" style="width:${score}%"></span></div>
+        <ul class="trust-checklist">
+          ${rows.map(([ok, label]) => `<li class="${ok ? 'ok' : 'warn'}"><span aria-hidden="true">${ok ? '✓' : '•'}</span>${escapeHtml(label)}</li>`).join('')}
+        </ul>
+      </div>
+    `;
+  }
+
+  // ----------------------------- Similar alternatives -----------------------------
+  function similarTools(tool, limit = 3) {
+    const baseTags = new Set((tool.tags || []).map(t => String(t).toLowerCase()));
+    return state.tools
+      .filter(t => t.id !== tool.id)
+      .map(t => {
+        let score = 0;
+        if (t.category === tool.category) score += 3;
+        score += (t.tags || []).filter(tag => baseTags.has(String(tag).toLowerCase())).length;
+        return { t, score };
+      })
+      .filter(x => x.score > 0)
+      .sort((a, b) => (b.score - a.score) || (b.t.upvotes - a.t.upvotes) || (b.t.trending_score - a.t.trending_score))
+      .slice(0, limit)
+      .map(x => x.t);
+  }
+
+  function similarToolsHtml(tool) {
+    const similar = similarTools(tool);
+    if (!similar.length) return '';
+    return `
+      <div class="similar-row">
+        <div class="similar-row-head"><strong>Similar alternatives</strong><span class="muted small">Same category or tags</span></div>
+        <div class="similar-list">
+          ${similar.map(t => `
+            <button class="similar-item" type="button" data-similar-open="${escapeHtml(t.id)}">
+              ${iconMarkup(t, 'tool-icon similar-icon')}
+              <span class="similar-copy"><strong>${escapeHtml(t.name)}</strong><span class="muted small">${escapeHtml(t.category || '')} · ▲ ${formatCompact(t.upvotes)}</span></span>
+              <span class="similar-arrow" aria-hidden="true">→</span>
+            </button>`).join('')}
+        </div>
+      </div>
+    `;
+  }
+
+  // ----------------------------- Pomodoro focus timer -----------------------------
+  let pomodoroRemaining = POMODORO_SECONDS;
+  let pomodoroTimer = null;
+
+  function pomodoroLabel() {
+    const m = Math.floor(pomodoroRemaining / 60);
+    const s = pomodoroRemaining % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function renderPomodoro() {
+    setText('pomodoroTime', pomodoroLabel());
+    const pill = $('pomodoroPill');
+    const toggle = $('pomodoroToggle');
+    if (pill) pill.classList.toggle('running', !!pomodoroTimer);
+    if (toggle) toggle.setAttribute('aria-label', pomodoroTimer ? 'Pause focus timer' : 'Start focus timer');
+  }
+
+  function tickPomodoro() {
+    pomodoroRemaining -= 1;
+    if (pomodoroRemaining <= 0) {
+      if (pomodoroTimer) { clearInterval(pomodoroTimer); pomodoroTimer = null; }
+      pomodoroRemaining = POMODORO_SECONDS;
+      showToast('Focus session complete! Take a 5-minute break.', 'success');
+    }
+    renderPomodoro();
+  }
+
+  function bindPomodoro() {
+    if ($('pomodoroToggle')) $('pomodoroToggle').addEventListener('click', () => {
+      if (pomodoroTimer) {
+        clearInterval(pomodoroTimer);
+        pomodoroTimer = null;
+      } else {
+        pomodoroTimer = setInterval(tickPomodoro, 1000);
+      }
+      renderPomodoro();
+    });
+    if ($('pomodoroReset')) $('pomodoroReset').addEventListener('click', () => {
+      if (pomodoroTimer) { clearInterval(pomodoroTimer); pomodoroTimer = null; }
+      pomodoroRemaining = POMODORO_SECONDS;
+      renderPomodoro();
+    });
+    renderPomodoro();
   }
 
   // ----------------------------- Quick Utilities (100% client-side, zero-lag) -----------------------------
@@ -3345,6 +3790,65 @@
       catch { setQuickStatus('quPassStatus', 'Could not copy automatically - select and copy it.', 'error'); }
     });
 
+    // 6) Colour picker & CSS gradient generator
+    const gradientCss = () => {
+      const a = $('quColorA') ? $('quColorA').value : '#EEF4FF';
+      const b = $('quColorB') ? $('quColorB').value : '#C8DAFF';
+      const angle = clamp(Number($('quGradientAngle') ? $('quGradientAngle').value : 135) || 135, 0, 360);
+      return `linear-gradient(${angle}deg, ${a}, ${b})`;
+    };
+    const renderGradient = () => {
+      const css = gradientCss();
+      const preview = $('quGradientPreview');
+      if (preview) preview.style.background = css;
+      const out = $('quGradientOutput');
+      if (out) { out.textContent = `background: ${css};`; out.hidden = false; }
+    };
+    ['quColorA', 'quColorB', 'quGradientAngle'].forEach(id => {
+      if ($(id)) $(id).addEventListener('input', renderGradient);
+    });
+    if ($('quGradientCopy')) $('quGradientCopy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(`background: ${gradientCss()};`);
+        setQuickStatus('quColorStatus', 'CSS gradient copied.', 'success');
+      } catch {
+        setQuickStatus('quColorStatus', 'Could not copy - select the CSS below.', 'error');
+      }
+    });
+    if ($('quColorRandom')) $('quColorRandom').addEventListener('click', () => {
+      const rand = () => '#' + Math.floor(Math.random() * 0xFFFFFF).toString(16).padStart(6, '0');
+      if ($('quColorA')) $('quColorA').value = rand();
+      if ($('quColorB')) $('quColorB').value = rand();
+      renderGradient();
+      setQuickStatus('quColorStatus', 'Fresh palette generated.', 'success');
+    });
+    renderGradient();
+
+    // 7) Persistent scratchpad notes
+    const scratch = $('quScratch');
+    if (scratch) {
+      scratch.value = readStore(SCRATCH_KEY) || '';
+      scratch.addEventListener('input', debounce(() => {
+        writeStore(SCRATCH_KEY, scratch.value);
+        setQuickStatus('quScratchStatus', 'Saved locally ✓', 'success');
+      }, 400));
+    }
+    if ($('quScratchCopy')) $('quScratchCopy').addEventListener('click', async () => {
+      const val = $('quScratch') ? $('quScratch').value : '';
+      if (!val) { setQuickStatus('quScratchStatus', 'Nothing to copy yet.', 'error'); return; }
+      try {
+        await navigator.clipboard.writeText(val);
+        setQuickStatus('quScratchStatus', 'Notes copied.', 'success');
+      } catch {
+        setQuickStatus('quScratchStatus', 'Could not copy automatically.', 'error');
+      }
+    });
+    if ($('quScratchClear')) $('quScratchClear').addEventListener('click', () => {
+      if ($('quScratch')) $('quScratch').value = '';
+      writeStore(SCRATCH_KEY, '');
+      setQuickStatus('quScratchStatus', 'Scratchpad cleared.', 'success');
+    });
+
     // Keyboard shortcuts overlay
     const shortcuts = $('shortcutsModal');
     if (shortcuts) {
@@ -3374,6 +3878,30 @@
     syncBodyLock();
   }
 
+  function bindGrowthFeatures() {
+    qsa('[data-bento-tab]').forEach(btn => btn.addEventListener('click', () => {
+      state.bentoTab = btn.dataset.bentoTab;
+      renderHeroBento();
+    }));
+    if ($('openStackWizardBtn')) $('openStackWizardBtn').addEventListener('click', openStackWizard);
+    if ($('stackWizardClose')) $('stackWizardClose').addEventListener('click', closeStackWizard);
+    if ($('stackWizard')) $('stackWizard').addEventListener('click', (e) => { if (e.target === $('stackWizard')) closeStackWizard(); });
+    qsa('[data-wizard-role]').forEach(btn => btn.addEventListener('click', () => { state.wizardRole = btn.dataset.wizardRole; renderWizard(); }));
+    qsa('[data-wizard-goal]').forEach(btn => btn.addEventListener('click', () => { state.wizardGoal = btn.dataset.wizardGoal; renderWizard(); }));
+    if ($('wizardLaunchAll')) $('wizardLaunchAll').addEventListener('click', () => {
+      let opened = 0;
+      state.wizardStack.forEach(t => {
+        trackLaunch(t.id);
+        addRecent(t.id);
+        const win = window.open(t.url, '_blank', 'noopener,noreferrer');
+        if (win) opened++;
+      });
+      showToast(`Launching ${state.wizardStack.length} tools${opened < state.wizardStack.length ? ' - allow popups for all tabs' : ''}.`, 'success');
+    });
+    if ($('wizardSavePins')) $('wizardSavePins').addEventListener('click', saveWizardStackToPins);
+    bindPomodoro();
+  }
+
   // ----------------------------- Init -----------------------------
   async function init() {
     // Drop server-rendered seed cards immediately: the client render replaces
@@ -3389,6 +3917,7 @@
     initSubmitForm();
     bindMyTools();
     bindQuickUtilities();
+    bindGrowthFeatures();
     initPWA();
     loadRecent();
 
@@ -3421,6 +3950,7 @@
     loadUrlState();
     loadGuestPins();
     await loadMe();
+    loadUpvotes();
     await loadMyTools();
 
     const stacksPromise = loadStacks();

@@ -59,6 +59,13 @@
       </nav>
 
       <div class="nav-actions">
+        <div class="pomodoro-pill" id="pomodoroPill" title="25-minute focus timer">
+          <button class="pomodoro-main" id="pomodoroToggle" type="button" aria-label="Start focus timer">
+            <span class="pomodoro-dot" aria-hidden="true"></span>
+            <span class="pomodoro-clock" id="pomodoroTime">25:00</span>
+          </button>
+          <button class="pomodoro-reset" id="pomodoroReset" type="button" aria-label="Reset focus timer" title="Reset timer">↺</button>
+        </div>
         <button class="cmd-palette-btn" id="openPaletteBtn" type="button" aria-label="Open command palette" title="Search anything (Ctrl+K)">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.7"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
           <span class="cmd-palette-label">Search</span>
@@ -170,24 +177,16 @@
               <span class="circle-arrow" aria-hidden="true">↗</span>
             </article>
 
-            <article class="mini-card mini-card-large">
+            <article class="mini-card mini-card-large" id="heroBentoCard">
               <div class="mini-head">
-                <span class="mini-label">Curated web platform</span>
+                <div class="hero-bento-tabs" id="heroBentoTabs" role="tablist" aria-label="Hero highlights">
+                  <button class="hero-bento-tab active" type="button" role="tab" aria-selected="true" data-bento-tab="featured">Featured App</button>
+                  <button class="hero-bento-tab" type="button" role="tab" aria-selected="false" data-bento-tab="official">My Official Tools</button>
+                  <button class="hero-bento-tab" type="button" role="tab" aria-selected="false" data-bento-tab="trending">Trending Today</button>
+                </div>
                 <span class="circle-arrow" aria-hidden="true">↗</span>
               </div>
-              <p class="mini-desc">Every tool is reviewed, safe to launch, and runs right in your browser.</p>
-              <div class="mini-metric">
-                <span class="mini-metric-num" id="heroToolCount">0</span>
-                <span class="mini-metric-plus">+</span>
-                <span class="mini-metric-label">Available tools</span>
-              </div>
-              <div class="mini-icons" aria-hidden="true">
-                <span class="mini-icon">✦</span>
-                <span class="mini-icon">◐</span>
-                <span class="mini-icon">✎</span>
-                <span class="mini-icon">⌘</span>
-                <span class="mini-icon">◍</span>
-              </div>
+              <div class="hero-bento-body" id="heroBentoBody"></div>
             </article>
           </div>
         </div>
@@ -295,6 +294,7 @@
           </div>
           <div class="directory-head-meta">
             <span class="meta-chip"><span class="meta-dot"></span><span id="resultsCount">0</span> tools</span>
+            <button class="btn btn-dark btn-small" id="openStackWizardBtn" type="button">Build My Stack</button>
             <a class="btn btn-soft btn-small directory-my-tools-btn" href="#my-tools" data-scroll="my-tools">My Tools</a>
           </div>
         </div>
@@ -327,6 +327,7 @@
                 <option value="featured">Featured</option>
                 <option value="top">Top Apps</option>
                 <option value="new">New Apps</option>
+                <option value="upvotes">Most Upvoted</option>
                 <option value="az">A–Z</option>
                 <option value="rating">Highest Rated</option>
               </select>
@@ -853,6 +854,8 @@
         <button class="quick-tab" type="button" data-quick-tab="count" role="tab" aria-selected="false">Counter</button>
         <button class="quick-tab" type="button" data-quick-tab="case" role="tab" aria-selected="false">Case / URL</button>
         <button class="quick-tab" type="button" data-quick-tab="password" role="tab" aria-selected="false">Password</button>
+        <button class="quick-tab" type="button" data-quick-tab="color" role="tab" aria-selected="false">Color</button>
+        <button class="quick-tab" type="button" data-quick-tab="scratch" role="tab" aria-selected="false">Scratchpad</button>
       </div>
       <div class="drawer-body quick-utils-body">
         <section class="quick-pane active" data-quick-pane="json">
@@ -925,8 +928,72 @@
           <div class="quick-status" id="quPassStatus" aria-live="polite"></div>
           <input class="input quick-pass-output" id="quPassOutput" readonly value="" aria-label="Generated password" />
         </section>
+
+        <section class="quick-pane" data-quick-pane="color">
+          <div class="quick-color-grid">
+            <label class="field field-inline"><span class="field-label">Start</span><input type="color" id="quColorA" value="#EEF4FF" aria-label="Gradient start colour" /></label>
+            <label class="field field-inline"><span class="field-label">End</span><input type="color" id="quColorB" value="#C8DAFF" aria-label="Gradient end colour" /></label>
+            <label class="field field-inline"><span class="field-label">Angle</span><input class="input input-tiny" id="quGradientAngle" type="number" min="0" max="360" value="135" aria-label="Gradient angle" /></label>
+          </div>
+          <div class="quick-gradient-preview" id="quGradientPreview" aria-hidden="true"></div>
+          <div class="quick-actions">
+            <button class="btn btn-dark btn-small" id="quGradientCopy" type="button">Copy CSS</button>
+            <button class="btn btn-ghost btn-small" id="quColorRandom" type="button">Random palette</button>
+          </div>
+          <div class="quick-status" id="quColorStatus" aria-live="polite"></div>
+          <pre class="quick-output" id="quGradientOutput" hidden></pre>
+        </section>
+
+        <section class="quick-pane" data-quick-pane="scratch">
+          <label class="field"><span class="field-label">Scratchpad (auto-saved in this browser)</span>
+            <textarea class="input textarea" id="quScratch" rows="8" placeholder="Paste notes, snippets, or a draft..." spellcheck="false"></textarea>
+          </label>
+          <div class="quick-actions">
+            <button class="btn btn-ghost btn-small" id="quScratchCopy" type="button">Copy notes</button>
+            <button class="btn btn-ghost btn-small" id="quScratchClear" type="button">Clear</button>
+            <span class="quick-status" id="quScratchStatus" aria-live="polite"></span>
+          </div>
+        </section>
       </div>
     </aside>
+  </div>
+
+  <!-- SMART ROLE & GOAL STACK BUILDER -->
+  <div class="modal-overlay" id="stackWizard" aria-hidden="true">
+    <div class="modal stack-wizard-modal" role="dialog" aria-modal="true" aria-labelledby="stackWizardTitle">
+      <button class="modal-close" id="stackWizardClose" aria-label="Close stack builder">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <div class="stack-wizard-body">
+        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Smart stack builder</p>
+        <h2 class="auth-title" id="stackWizardTitle">Build my stack</h2>
+        <p class="auth-sub">Pick your role and goal - UseKit assembles a 4-tool workflow instantly.</p>
+        <div class="wizard-group">
+          <span class="field-label">Your role</span>
+          <div class="wizard-pills" id="wizardRolePills">
+            <button class="wizard-pill active" data-wizard-role="student" type="button">Student</button>
+            <button class="wizard-pill" data-wizard-role="developer" type="button">Developer</button>
+            <button class="wizard-pill" data-wizard-role="designer" type="button">Designer</button>
+            <button class="wizard-pill" data-wizard-role="creator" type="button">Creator</button>
+            <button class="wizard-pill" data-wizard-role="marketer" type="button">Marketer</button>
+          </div>
+        </div>
+        <div class="wizard-group">
+          <span class="field-label">Your goal</span>
+          <div class="wizard-pills" id="wizardGoalPills">
+            <button class="wizard-pill active" data-wizard-goal="save_time" type="button">Save Time</button>
+            <button class="wizard-pill" data-wizard-goal="media" type="button">Edit Media &amp; PDF</button>
+            <button class="wizard-pill" data-wizard-goal="writing" type="button">Write &amp; Research</button>
+            <button class="wizard-pill" data-wizard-goal="code" type="button">Build Code</button>
+          </div>
+        </div>
+        <div class="wizard-result" id="wizardResult" aria-live="polite"></div>
+        <div class="wizard-actions">
+          <button class="btn btn-dark" id="wizardLaunchAll" type="button">Launch All <span aria-hidden="true">↗</span></button>
+          <button class="btn btn-soft" id="wizardSavePins" type="button">Save to My Pinned</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- KEYBOARD SHORTCUTS OVERLAY -->

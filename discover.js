@@ -220,7 +220,15 @@ async function runTrendingDiscovery(db, { maxAdd = 10, sources = ['hacker-news',
         no_watermark: true,
         open_source: candidate.source === 'github',
         is_my_tool: false,
-        source_type: 'auto_trending'
+        source_type: 'auto_trending',
+        trust_score: seo.computeTrustScore({
+          url,
+          no_login: true,
+          no_watermark: true,
+          open_source: candidate.source === 'github',
+          pricing: 'free',
+          uptime_status: 'unknown'
+        })
       });
       knownDomains.add(domain);
       knownPaths.add(pathKey);

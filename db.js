@@ -55,7 +55,8 @@ function emptyJsonDb() {
     review_votes: [],
     stacks: [],
     tool_requests: [],
-    broken_reports: []
+    broken_reports: [],
+    tool_upvotes: []
   };
 }
 
@@ -80,8 +81,11 @@ function readJsonDb() {
     parsed.stacks = parsed.stacks || [];
     parsed.tool_requests = parsed.tool_requests || [];
     parsed.broken_reports = parsed.broken_reports || [];
+    parsed.tool_upvotes = parsed.tool_upvotes || [];
     // Repair pins created before folder support existed.
     parsed.user_pins = parsed.user_pins.map(p => ({ ...p, folder_name: p.folder_name || 'General' }));
+    // Repair reviews created before official replies existed.
+    parsed.reviews = parsed.reviews.map(r => ({ ...r, admin_reply: r.admin_reply || '' }));
     return parsed;
   } catch (e) {
     console.error('[db] Failed to read JSON DB, recreating:', e.message);
@@ -151,7 +155,9 @@ function normalizeToolRow(t) {
     // New fields for My Tools traffic promotion
     is_my_tool: t.is_my_tool !== undefined ? Boolean(t.is_my_tool) : false,
     source_type: t.source_type || 'manual',
-    reports_count: Number(t.reports_count || 0)
+    reports_count: Number(t.reports_count || 0),
+    upvotes: Number(t.upvotes || 0),
+    trust_score: t.trust_score === undefined || t.trust_score === null ? 92 : Number(t.trust_score)
   };
 }
 
@@ -320,6 +326,15 @@ async function initPg() {
     );
   `);
 
+  await pgQuery(`
+    CREATE TABLE IF NOT EXISTS tool_upvotes (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      tool_id TEXT NOT NULL REFERENCES tools(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (user_id, tool_id)
+    );
+  `);
+
   // Additive repair for tables created by older/partial schema versions.
   // These never delete or rewrite existing values.
   try {
@@ -351,6 +366,8 @@ async function initPg() {
     ['is_my_tool', 'BOOLEAN NOT NULL DEFAULT false'],
     ['source_type', "TEXT NOT NULL DEFAULT 'manual'"],
     ['reports_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['upvotes', 'INTEGER NOT NULL DEFAULT 0'],
+    ['trust_score', 'INTEGER NOT NULL DEFAULT 92'],
     ['created_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
     ['updated_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()']
   ];
@@ -411,6 +428,7 @@ async function initPg() {
     ['rating', 'INTEGER'],
     ['comment', "TEXT NOT NULL DEFAULT ''"],
     ['helpful_count', 'INTEGER NOT NULL DEFAULT 0'],
+    ['admin_reply', "TEXT NOT NULL DEFAULT ''"],
     ['created_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()']
   ];
   for (const [col, def] of reviewColumns) {
@@ -663,6 +681,8 @@ const db = {
       is_my_tool: data.is_my_tool !== undefined ? Boolean(data.is_my_tool) : false,
       source_type: data.source_type || 'manual',
       reports_count: Number(data.reports_count || 0),
+      upvotes: Number(data.upvotes || 0),
+      trust_score: data.trust_score === undefined || data.trust_score === null ? 92 : Math.max(0, Math.min(100, Number(data.trust_score))),
       uptime_status: normalizeUptime(data.uptime_status),
       uptime_ms: Number(data.uptime_ms || 0),
       uptime_checked_at: Number(data.uptime_checked_at || 0),
@@ -671,9 +691,9 @@ const db = {
     };
     if (USE_PG) {
       await pgQuery(
-        `INSERT INTO tools (id,name,slug,url,description,category,tags,logo,badge,featured,is_new,trending_score,clicks,status,submitted_by,pricing,no_login,no_watermark,open_source,is_my_tool,source_type,reports_count,uptime_status,uptime_ms,uptime_checked_at,created_at,updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
-        [tool.id, tool.name, tool.slug, tool.url, tool.description, tool.category, JSON.stringify(tool.tags), tool.logo, tool.badge, tool.featured, tool.is_new, tool.trending_score, tool.clicks, tool.status, tool.submitted_by, tool.pricing, tool.no_login, tool.no_watermark, tool.open_source, tool.is_my_tool, tool.source_type, tool.reports_count, tool.uptime_status, tool.uptime_ms, tool.uptime_checked_at, tool.created_at, tool.updated_at]
+        `INSERT INTO tools (id,name,slug,url,description,category,tags,logo,badge,featured,is_new,trending_score,clicks,status,submitted_by,pricing,no_login,no_watermark,open_source,is_my_tool,source_type,reports_count,upvotes,trust_score,uptime_status,uptime_ms,uptime_checked_at,created_at,updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
+        [tool.id, tool.name, tool.slug, tool.url, tool.description, tool.category, JSON.stringify(tool.tags), tool.logo, tool.badge, tool.featured, tool.is_new, tool.trending_score, tool.clicks, tool.status, tool.submitted_by, tool.pricing, tool.no_login, tool.no_watermark, tool.open_source, tool.is_my_tool, tool.source_type, tool.reports_count, tool.upvotes, tool.trust_score, tool.uptime_status, tool.uptime_ms, tool.uptime_checked_at, tool.created_at, tool.updated_at]
       );
       return tool;
     }
@@ -703,10 +723,12 @@ const db = {
       next.is_my_tool = patch.is_my_tool !== undefined ? Boolean(patch.is_my_tool) : !!existing.is_my_tool;
       next.source_type = patch.source_type !== undefined ? String(patch.source_type || 'manual') : (existing.source_type || 'manual');
       next.reports_count = patch.reports_count !== undefined ? Math.max(0, Number(patch.reports_count) || 0) : Number(existing.reports_count || 0);
+      next.upvotes = patch.upvotes !== undefined ? Math.max(0, Number(patch.upvotes) || 0) : Number(existing.upvotes || 0);
+      next.trust_score = patch.trust_score !== undefined ? Math.max(0, Math.min(100, Number(patch.trust_score) || 0)) : Number(existing.trust_score === undefined ? 92 : existing.trust_score);
       next.updated_at = nowISO();
       await pgQuery(
-        `UPDATE tools SET name=$2, slug=$3, url=$4, description=$5, category=$6, tags=$7, logo=$8, badge=$9, featured=$10, is_new=$11, trending_score=$12, clicks=$13, status=$14, updated_at=$15, pricing=$16, no_login=$17, no_watermark=$18, open_source=$19, is_my_tool=$20, source_type=$21, reports_count=$22 WHERE id=$1`,
-        [id, next.name, next.slug, next.url, next.description, next.category, JSON.stringify(next.tags || []), next.logo || '', next.badge || '', !!next.featured, !!next.is_new, Number(next.trending_score || 0), Number(next.clicks || 0), next.status || 'approved', next.updated_at, next.pricing, next.no_login, next.no_watermark, next.open_source, !!next.is_my_tool, next.source_type, Number(next.reports_count || 0)]
+        `UPDATE tools SET name=$2, slug=$3, url=$4, description=$5, category=$6, tags=$7, logo=$8, badge=$9, featured=$10, is_new=$11, trending_score=$12, clicks=$13, status=$14, updated_at=$15, pricing=$16, no_login=$17, no_watermark=$18, open_source=$19, is_my_tool=$20, source_type=$21, reports_count=$22, upvotes=$23, trust_score=$24 WHERE id=$1`,
+        [id, next.name, next.slug, next.url, next.description, next.category, JSON.stringify(next.tags || []), next.logo || '', next.badge || '', !!next.featured, !!next.is_new, Number(next.trending_score || 0), Number(next.clicks || 0), next.status || 'approved', next.updated_at, next.pricing, next.no_login, next.no_watermark, next.open_source, !!next.is_my_tool, next.source_type, Number(next.reports_count || 0), Number(next.upvotes || 0), Number(next.trust_score === undefined ? 92 : next.trust_score)]
       );
       return await this.getToolById(id);
     }
@@ -760,6 +782,7 @@ const db = {
     j.user_pins = j.user_pins.filter(p => p.tool_id !== id);
     j.tools = j.tools.filter(t => t.id !== id);
     j.broken_reports = (j.broken_reports || []).filter(r => r.tool_id !== id);
+    j.tool_upvotes = (j.tool_upvotes || []).filter(v => v.tool_id !== id);
     writeJsonDb(j);
     return true;
   },
@@ -835,6 +858,7 @@ const db = {
     j.user_pins = j.user_pins.filter(p => !idSet.has(p.tool_id));
     j.tools = j.tools.filter(t => !idSet.has(t.id));
     j.broken_reports = (j.broken_reports || []).filter(r => !idSet.has(r.tool_id));
+    j.tool_upvotes = (j.tool_upvotes || []).filter(v => !idSet.has(v.tool_id));
     writeJsonDb(j);
     return { deleted: before - j.tools.length };
   },
@@ -852,6 +876,61 @@ const db = {
     t.updated_at = nowISO();
     writeJsonDb(j);
     return t.clicks;
+  },
+
+  /* ---------- Upvotes ---------- */
+  async upvoteTool(userId, toolId) {
+    if (USE_PG) {
+      const exists = await pgQuery('SELECT 1 FROM tool_upvotes WHERE user_id=$1 AND tool_id=$2', [userId, toolId]);
+      if (exists.rowCount > 0) {
+        await pgQuery('DELETE FROM tool_upvotes WHERE user_id=$1 AND tool_id=$2', [userId, toolId]);
+        const r = await pgQuery('UPDATE tools SET upvotes = GREATEST(0, COALESCE(upvotes,0) - 1) WHERE id=$1 RETURNING upvotes', [toolId]);
+        return { upvoted: false, upvotes: Number((r.rows[0] || {}).upvotes || 0) };
+      }
+      await pgQuery('INSERT INTO tool_upvotes (user_id, tool_id, created_at) VALUES ($1,$2,NOW())', [userId, toolId]);
+      const r = await pgQuery('UPDATE tools SET upvotes = COALESCE(upvotes,0) + 1 WHERE id=$1 RETURNING upvotes', [toolId]);
+      return { upvoted: true, upvotes: Number((r.rows[0] || {}).upvotes || 0) };
+    }
+    const j = readJsonDb();
+    j.tool_upvotes = j.tool_upvotes || [];
+    const tool = j.tools.find(t => t.id === toolId);
+    if (!tool) return { upvoted: false, upvotes: 0 };
+    const idx = j.tool_upvotes.findIndex(v => v.user_id === userId && v.tool_id === toolId);
+    if (idx >= 0) {
+      j.tool_upvotes.splice(idx, 1);
+      tool.upvotes = Math.max(0, Number(tool.upvotes || 0) - 1);
+      writeJsonDb(j);
+      return { upvoted: false, upvotes: tool.upvotes };
+    }
+    j.tool_upvotes.push({ user_id: userId, tool_id: toolId, created_at: nowISO() });
+    tool.upvotes = Number(tool.upvotes || 0) + 1;
+    writeJsonDb(j);
+    return { upvoted: true, upvotes: tool.upvotes };
+  },
+
+  async getUserUpvotes(userId) {
+    if (!userId) return [];
+    if (USE_PG) {
+      const r = await pgQuery('SELECT tool_id FROM tool_upvotes WHERE user_id = $1', [userId]);
+      return r.rows.map(x => x.tool_id);
+    }
+    const j = readJsonDb();
+    return (j.tool_upvotes || []).filter(v => v.user_id === userId).map(v => v.tool_id);
+  },
+
+  /* ---------- Reviews: official admin reply ---------- */
+  async setReviewReply(reviewId, reply) {
+    const clean = String(reply || '').trim().slice(0, 1000);
+    if (USE_PG) {
+      const r = await pgQuery('UPDATE reviews SET admin_reply = $2 WHERE id = $1', [reviewId, clean]);
+      return r.rowCount > 0;
+    }
+    const j = readJsonDb();
+    const review = j.reviews.find(r => r.id === reviewId);
+    if (!review) return false;
+    review.admin_reply = clean;
+    writeJsonDb(j);
+    return true;
   },
 
   async countTools(filter = {}) {

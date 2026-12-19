@@ -107,7 +107,12 @@
               </label>
               <label class="field"><span class="field-label">Badge</span><input class="input" name="badge" maxlength="20" placeholder="Top, Hot, New..." /></label>
             </div>
-            <label class="field"><span class="field-label">Tags (comma separated)</span><input class="input" name="tags" placeholder="ai, writing, productivity" /></label>
+            <label class="field"><span class="field-label">Tags (comma separated)</span>
+              <div class="field-with-btn">
+                <input class="input" name="tags" placeholder="ai, writing, productivity" />
+                <button type="button" class="btn btn-soft btn-small" id="autoSeoTagsBtn">Auto-Generate SEO Tags</button>
+              </div>
+            </label>
             <label class="field"><span class="field-label">Description *</span><textarea class="input textarea" name="description" rows="3" required maxlength="800" placeholder="What does this tool do?"></textarea></label>
             <div class="admin-form-grid">
               <label class="field"><span class="field-label">Pricing</span>

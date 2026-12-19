@@ -316,11 +316,37 @@ function injectIndexHtml(html, { seo, toolsHtml, counts = {}, gridId = 'toolsGri
   return out;
 }
 
+/* ----------------------------- Trust score ----------------------------- */
+
+/**
+ * Honest 0-100 trust score from verifiable signals:
+ * HTTPS, live uptime speed, no-login, no-watermark, open source, free pricing.
+ */
+function computeTrustScore(tool) {
+  const t = tool || {};
+  let score = 40;
+  try {
+    const u = new URL(String(t.url || ''));
+    if (u.protocol === 'https:') score += 20;
+  } catch { /* no URL = no SSL points */ }
+  if (t.no_login) score += 12;
+  if (t.no_watermark) score += 10;
+  const uptime = String(t.uptime_status || 'unknown');
+  if (uptime === 'online') score += 18;
+  else if (uptime === 'slow') score += 8;
+  else if (uptime === 'offline') score -= 10;
+  else score += 4;
+  if (t.open_source) score += 4;
+  if (String(t.pricing || 'free') === 'free') score += 4;
+  return Math.max(0, Math.min(100, Math.round(score)));
+}
+
 module.exports = {
   autoGenerateSeoTags,
   buildSeoHeadAndSchema,
   renderSsrToolListHtml,
   injectIndexHtml,
+  computeTrustScore,
   cleanTags,
   CATEGORY_FALLBACK_TAGS,
   KEYWORD_MAP

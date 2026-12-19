@@ -294,7 +294,7 @@
             ${healthPillHtml(t)}
           </div>
         </td>
-        <td>${Number(t.clicks || 0).toLocaleString()}</td>
+        <td><span class="table-clicks">${Number(t.clicks || 0).toLocaleString()}</span>${Number(t.upvotes || 0) ? `<span class="table-upvotes">▲ ${Number(t.upvotes).toLocaleString()}</span>` : ''}</td>
         <td>
           ${t.is_my_tool ? '<span class="mini-badge official">OFFICIAL</span> ' : ''}${t.featured ? '<span class="mini-badge featured">FEATURED</span> ' : ''}${t.is_new ? '<span class="mini-badge new">NEW</span> ' : ''}
           ${trustSummaryHtml(t)}
@@ -367,6 +367,7 @@
       <div class="field" style="display:flex; align-items:flex-end;">
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button class="btn-xs btn-xs-primary" data-save-edit="${escapeHtml(t.id)}">Save</button>
+          <button class="btn-xs btn-xs-ghost" data-seo-edit="${escapeHtml(t.id)}">Auto SEO tags</button>
           <button class="btn-xs btn-xs-ghost" data-autofetch="${escapeHtml(t.id)}">Auto-fetch logo</button>
           <button class="btn-xs btn-xs-ghost" data-cancel-edit="${escapeHtml(t.id)}">Cancel</button>
         </div>
@@ -382,6 +383,7 @@
     qsa('[data-cancel-edit]', root).forEach(btn => btn.addEventListener('click', () => toggleEdit(btn.dataset.cancelEdit, false)));
     qsa('[data-save-edit]', root).forEach(btn => btn.addEventListener('click', () => saveEdit(btn.dataset.saveEdit)));
     qsa('[data-autofetch]', root).forEach(btn => btn.addEventListener('click', () => autoFetchForEdit(btn.dataset.autofetch)));
+    qsa('[data-seo-edit]', root).forEach(btn => btn.addEventListener('click', () => autoSeoTagsForEdit(btn.dataset.seoEdit)));
     qsa('[data-health]', root).forEach(btn => btn.addEventListener('click', () => checkToolHealth(btn.dataset.health, btn)));
     qsa('[data-select-id]', root).forEach(cb => cb.addEventListener('change', () => {
       const id = cb.getAttribute('data-select-id');
@@ -433,11 +435,31 @@
         <td class="table-strong">${escapeHtml(r.tool_name || '')}</td>
         <td>${escapeHtml(r.user_name || '')}</td>
         <td class="table-nowrap"><span class="admin-review-stars">${'★'.repeat(Number(r.rating||0))}</span> <span class="muted small">${Number(r.rating||0)}/5</span></td>
-        <td><div class="table-clamp" title="${escapeHtml(r.comment||'')}">${escapeHtml(r.comment || '')}</div></td>
+        <td>
+          <div class="table-clamp" title="${escapeHtml(r.comment||'')}">${escapeHtml(r.comment || '')}</div>
+          ${r.admin_reply ? `<div class="admin-reply-bubble"><strong>Official reply</strong><span>${escapeHtml(r.admin_reply)}</span></div>` : ''}
+          <form class="admin-reply-form" data-reply-form="${escapeHtml(r.id)}">
+            <input class="input" name="reply" maxlength="1000" placeholder="Official reply..." value="${escapeHtml(r.admin_reply || '')}" aria-label="Official reply" />
+            <button class="btn-xs btn-xs-primary" type="submit">${r.admin_reply ? 'Update' : 'Reply'}</button>
+          </form>
+        </td>
         <td><button class="btn-xs btn-xs-danger" data-delete-review="${escapeHtml(r.id)}">Delete</button></td>
       </tr>
     `).join('');
     qsa('[data-delete-review]', tbody).forEach(btn => btn.addEventListener('click', () => deleteReview(btn.dataset.deleteReview)));
+    qsa('[data-reply-form]', tbody).forEach(form => form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const id = form.dataset.replyForm;
+      const input = form.elements.namedItem('reply');
+      try {
+        await api(`/api/admin/reviews/${encodeURIComponent(id)}/reply`, { method: 'PUT', body: { reply: input ? input.value : '' } });
+        showToast('Official reply saved.', 'success');
+        await loadReviews();
+      } catch (err) {
+        fail('Reply failed', err);
+        showToast('Reply failed: ' + (err.message || 'Unknown error'), 'error');
+      }
+    }));
   }
 
   function renderReports() {
@@ -578,6 +600,51 @@
       fail('Add tool failed', err);
     } finally {
       btn.disabled = false; btn.textContent = 'Add tool';
+    }
+  }
+
+  async function autoSeoTagsForAdd() {
+    const form = $('addToolForm');
+    const btn = $('autoSeoTagsBtn');
+    const feedback = $('addToolFeedback');
+    if (!form) return;
+    const val = (n) => { const el = form.elements.namedItem(n); return el ? el.value.trim() : ''; };
+    const name = val('name');
+    const description = val('description');
+    const url = val('url');
+    if (!name && !description) { setFeedback(feedback, 'Add a tool name or description first.', 'error'); return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Generating...'; }
+    try {
+      const data = await api('/api/admin/seo-tags', { method: 'POST', body: { name, description, url } });
+      const tags = form.elements.namedItem('tags');
+      if (tags) tags.value = (data.tags || []).join(', ');
+      const cat = form.elements.namedItem('category');
+      if (cat && (!cat.value || cat.value === 'Other') && data.category) cat.value = data.category;
+      setFeedback(feedback, `SEO tags generated: ${(data.tags || []).join(', ')}`, 'success');
+    } catch (err) {
+      setFeedback(feedback, err.message || 'Could not generate tags.', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Auto-Generate SEO Tags'; }
+    }
+  }
+
+  async function autoSeoTagsForEdit(id) {
+    const wrap = document.getElementById(`edit-form-${id}`);
+    if (!wrap) return;
+    const val = (n) => { const el = wrap.querySelector(`[data-f="${n}"]`); return el ? el.value.trim() : ''; };
+    const name = val('name');
+    const description = val('description');
+    const url = val('url');
+    if (!name && !description) { showToast('Add a name or description first.', 'error'); return; }
+    try {
+      const data = await api('/api/admin/seo-tags', { method: 'POST', body: { name, description, url } });
+      const tags = wrap.querySelector('[data-f="tags"]');
+      if (tags) tags.value = (data.tags || []).join(', ');
+      const cat = wrap.querySelector('[data-f="category"]');
+      if (cat && (!cat.value || cat.value === 'Other') && data.category) cat.value = data.category;
+      showToast('SEO tags generated.', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not generate tags.', 'error');
     }
   }
 
@@ -913,6 +980,7 @@
     const addStackForm = $('addStackForm');
     if (addStackForm) addStackForm.addEventListener('submit', addStack);
     $('autoFetchLogoBtn').addEventListener('click', autoFetchLogoForAdd);
+    if ($('autoSeoTagsBtn')) $('autoSeoTagsBtn').addEventListener('click', autoSeoTagsForAdd);
     $('adminToolSearch').addEventListener('input', (e) => {
       state.toolFilter = e.target.value;
       renderToolsTable();
