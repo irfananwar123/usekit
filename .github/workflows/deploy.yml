@@ -8,11 +8,12 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       # Step 1: Checkout the repository
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v4
 
       # Step 2: FTP deploy to InfinityFree using SamKirkland's verified action
       - name: FTP Deploy to InfinityFree
@@ -23,9 +24,12 @@ jobs:
           password: ${{ secrets.FTP_PASSWORD }}
           port: 21
           protocol: ftp
+          security: loose
+          timeout: 180000
           local-dir: ./public/
-          server-dir: ${{ vars.FTP_SERVER_DIR }}
-          skip-clean: true
+          server-dir: ${{ vars.FTP_SERVER_DIR || '/htdocs/' }}
+          dangerous-clean-slate: false
+          log-level: standard
       - name: Verify deployment
         run: |
           echo "Deployment complete."
