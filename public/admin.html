@@ -147,6 +147,16 @@
               <span class="field-label">Official promotion</span>
               <label class="check check-highlight"><input type="checkbox" name="is_my_tool" /> Mark as My Tool (Built by Us — Promote &amp; Show in My Tools Tab)</label>
             </div>
+            <div class="admin-form-grid">
+              <label class="field"><span class="field-label">Free limit</span><input class="input" name="free_limit" maxlength="80" placeholder="100% Free / Free: 5 files/day" /></label>
+              <label class="field"><span class="field-label">Maker changelog / update note</span><input class="input" name="maker_changelog" maxlength="2000" placeholder="What changed in this tool?" /></label>
+            </div>
+            <div class="field"><span class="field-label">Maker &amp; partner flags</span>
+              <div class="check-row">
+                <label class="check"><input type="checkbox" name="is_promoted" /> Promoted partner</label>
+                <label class="check"><input type="checkbox" name="is_verified_maker" /> Verified maker</label>
+              </div>
+            </div>
             <div class="form-feedback" id="addToolFeedback" aria-live="polite"></div>
             <div class="form-actions">
               <button type="submit" class="btn btn-dark" id="addToolBtn">Add tool</button>
@@ -325,6 +335,77 @@
           </div>
         </section>
       </div>
+
+      <!-- Creator claims / prompts / sponsor inquiries -->
+      <div class="admin-grid admin-tools-grid">
+        <section class="panel" id="adminClaimsPanel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title-lg">Creator claims</h2>
+              <p class="panel-sub">Makers asking to verify their listing. Approving enables the Verified Maker badge.</p>
+            </div>
+            <span class="meta-chip"><span class="meta-dot"></span><span id="adminClaimCount">0</span> claims</span>
+          </div>
+          <div class="table-wrap">
+            <table class="admin-table admin-table-narrow">
+              <thead><tr><th>Tool</th><th>Maker</th><th>Backlink</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody id="claimsTableBody">
+                <tr><td colspan="5" class="empty-row">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel" id="adminPromptsPanel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title-lg">Prompts &amp; cheat-sheets</h2>
+              <p class="panel-sub">Shown in the Prompt library on the storefront.</p>
+            </div>
+            <span class="meta-chip"><span class="meta-dot"></span><span id="adminPromptCount">0</span> prompts</span>
+          </div>
+          <form id="addPromptForm" class="admin-form" novalidate>
+            <div class="admin-form-grid">
+              <label class="field"><span class="field-label">Title *</span><input class="input" name="title" required maxlength="140" placeholder="Essay outline builder" /></label>
+              <label class="field"><span class="field-label">Category</span><input class="input" name="category" maxlength="40" placeholder="Writing" /></label>
+            </div>
+            <div class="admin-form-grid">
+              <label class="field"><span class="field-label">Role</span>
+                <select class="input" name="role_tag">
+                  <option value="all">All roles</option>
+                  <option value="student">Student</option>
+                  <option value="developer">Developer</option>
+                  <option value="creator">Creator</option>
+                  <option value="freelancer">Freelancer</option>
+                </select>
+              </label>
+            </div>
+            <label class="field"><span class="field-label">Prompt text *</span><textarea class="input textarea" name="prompt_text" rows="3" required maxlength="4000" placeholder="You are a helpful study coach. Explain [TOPIC]..."></textarea></label>
+            <div class="form-feedback" id="addPromptFeedback" aria-live="polite"></div>
+            <div class="form-actions"><button class="btn btn-dark" id="addPromptBtn" type="submit">Add prompt</button></div>
+          </form>
+          <div class="admin-prompt-list" id="adminPromptList"></div>
+        </section>
+      </div>
+
+      <!-- Sponsor inquiries -->
+      <section class="panel panel-spaced" id="adminInquiriesPanel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title-lg">Sponsor inquiries</h2>
+            <p class="panel-sub">Requests sent from the Advertise page.</p>
+          </div>
+          <span class="meta-chip"><span class="meta-dot"></span><span id="adminInquiryCount">0</span> inquiries</span>
+        </div>
+        <div class="table-wrap">
+          <table class="admin-table admin-table-narrow">
+            <thead><tr><th>Tool</th><th>Website</th><th>Email</th><th>Message</th><th>Received</th><th>Action</th></tr></thead>
+            <tbody id="inquiriesTableBody">
+              <tr><td colspan="6" class="empty-row">Loading...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </main>
 

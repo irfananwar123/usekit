@@ -43,7 +43,12 @@
     bentoTab: 'featured',
     wizardRole: 'student',
     wizardGoal: 'save_time',
-    wizardStack: []
+    wizardStack: [],
+    roleMode: 'all',
+    prompts: [],
+    promptSearch: '',
+    promptCategory: '',
+    dropTerms: []
   };
 
   const INITIAL_VISIBLE = 12;
@@ -53,7 +58,35 @@
   const VIEW_KEY = 'usekit_view_mode';
   const UPVOTES_KEY = 'usekit_upvotes';
   const SCRATCH_KEY = 'usekit_scratchpad';
+  const ROLE_KEY = 'usekit_role_mode';
   const POMODORO_SECONDS = 25 * 60;
+
+  const ROLE_TERMS = {
+    student: ['student', 'study', 'notes', 'essay', 'flashcard', 'pdf', 'writing', 'homework'],
+    developer: ['code', 'coding', 'json', 'developer', 'regex', 'api', 'git', 'terminal'],
+    creator: ['video', 'image', 'photo', 'design', 'audio', 'creator', 'edit'],
+    freelancer: ['writing', 'productivity', 'marketing', 'seo', 'design', 'invoice', 'client', 'email']
+  };
+
+  // Drop-router knowledge: file extensions and URL domains -> intent terms.
+  const DROP_FILE_MAP = [
+    { ext: ['pdf'], label: 'PDF file', terms: ['pdf', 'compress', 'document', 'edit'] },
+    { ext: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'bmp'], label: 'Image file', terms: ['image', 'compress', 'background', 'photo'] },
+    { ext: ['mp4', 'mov', 'webm', 'mkv', 'avi'], label: 'Video file', terms: ['video', 'edit', 'subtitle', 'compress'] },
+    { ext: ['mp3', 'wav', 'm4a', 'ogg', 'flac'], label: 'Audio file', terms: ['audio', 'transcribe', 'voice'] },
+    { ext: ['json', 'csv', 'xml', 'yaml', 'txt', 'md'], label: 'Text / data file', terms: ['json', 'format', 'developer', 'text'] },
+    { ext: ['doc', 'docx', 'odt', 'rtf'], label: 'Document file', terms: ['document', 'writing', 'convert', 'pdf'] },
+    { ext: ['zip', 'rar', '7z', 'tar', 'gz'], label: 'Archive file', terms: ['convert', 'compress', 'file'] }
+  ];
+  const DROP_DOMAIN_MAP = [
+    { match: ['youtube.com', 'youtu.be'], terms: ['video', 'subtitle', 'edit'], label: 'YouTube link' },
+    { match: ['github.com', 'gitlab.com', 'stackoverflow.com'], terms: ['developer', 'code', 'json'], label: 'Developer link' },
+    { match: ['figma.com', 'dribbble.com', 'behance.net'], terms: ['design', 'image', 'prototype'], label: 'Design link' },
+    { match: ['docs.google.com', 'notion.so', 'medium.com'], terms: ['writing', 'document', 'productivity'], label: 'Document link' },
+    { match: ['openai.com', 'chatgpt.com', 'claude.ai', 'gemini.google.com'], terms: ['ai', 'chat', 'writing'], label: 'AI link' },
+    { match: ['canva.com', 'photopea.com'], terms: ['design', 'image', 'photo'], label: 'Design link' },
+    { match: ['x.com', 'twitter.com', 'linkedin.com'], terms: ['writing', 'marketing', 'social'], label: 'Social link' }
+  ];
 
   const INTENT_SYNONYMS = {
     'pdf smaller': ['compress', 'pdf', 'shrink', 'optimize', 'convert'],
@@ -1248,6 +1281,10 @@
       reports_count: Number(t.reports_count || 0),
       upvotes: Number(t.upvotes || 0),
       trust_score: Number(t.trust_score === undefined || t.trust_score === null ? 92 : t.trust_score),
+      free_limit: t.free_limit || '100% Free',
+      is_verified_maker: !!t.is_verified_maker,
+      maker_changelog: t.maker_changelog || '',
+      is_promoted: !!t.is_promoted,
       created_at: t.created_at || null,
       _realReviews: null
     };
@@ -1317,7 +1354,16 @@
       });
     }
 
-    list.sort((a, b) => sortComparator(a, b, state.sort));
+    if (state.roleMode && state.roleMode !== 'all') {
+      const terms = ROLE_TERMS[state.roleMode] || [];
+      const roleScore = (t) => {
+        const hay = searchHaystack(t);
+        return terms.reduce((s, term) => s + (hay.includes(term) ? 1 : 0), 0);
+      };
+      list.sort((a, b) => (roleScore(b) - roleScore(a)) || sortComparator(a, b, state.sort));
+    } else {
+      list.sort((a, b) => sortComparator(a, b, state.sort));
+    }
     state.filtered = list;
   }
 
@@ -1776,6 +1822,7 @@
     const pinned = state.pins.has(tool.id);
     const comparing = state.compareIds.has(tool.id);
     const badge = toolBadgeHtml(tool);
+    const promoted = tool.is_promoted ? '<span class="mini-badge promoted">PROMOTED</span>' : '';
     const tags = (tool.tags || []).slice(0, 3).map(t => `<span class="tool-tag">#${escapeHtml(t)}</span>`).join('');
     const uptime = uptimeHtml(tool, false);
     return `
@@ -1788,11 +1835,11 @@
               <div class="tool-category">${escapeHtml(tool.category)}</div>
             </div>
           </div>
-          <div class="card-badges">${badge}</div>
+          <div class="card-badges">${promoted}${badge}</div>
         </div>
         <p class="tool-desc">${escapeHtml(tool.description)}</p>
         <div class="tool-tags">${tags}</div>
-        <div class="tool-trust-row">${trustBadgesHtml(tool)}</div>
+        <div class="tool-trust-row">${trustBadgesHtml(tool)}<span class="free-limit-pill" title="Free limit">${escapeHtml(tool.free_limit || '100% Free')}</span></div>
         <div class="tool-card-bottom">
           <div class="tool-meta">
             <div class="tool-meta-line">
@@ -1956,7 +2003,7 @@
             ${tool.featured ? '<span class="pill pill-gold">FEATURED</span>' : ''}
             ${tool.is_new ? '<span class="pill pill-cyan">NEW</span>' : ''}
           </div>
-          <h2 class="app-detail-name" id="appModalTitle">${escapeHtml(tool.name)}</h2>
+          <h2 class="app-detail-name" id="appModalTitle">${escapeHtml(tool.name)}${tool.is_verified_maker ? ' <span class="verified-maker-badge">Verified Maker ✓</span>' : ''}</h2>
           <p class="app-detail-desc">${escapeHtml(tool.description)}</p>
           <div class="app-detail-meta">
             <span><span class="star" aria-hidden="true">★</span> ${r.avg.toFixed(1)} (${formatNumber(r.count)} ratings)</span>
@@ -1999,6 +2046,7 @@
 
           <div class="detail-trust-grid" aria-label="Tool facts">
             <div class="detail-trust-item"><span class="detail-trust-label">Pricing</span><strong>${escapeHtml(pricingLabel(tool))}</strong></div>
+            <div class="detail-trust-item"><span class="detail-trust-label">Free limit</span><strong>${escapeHtml(tool.free_limit || '100% Free')}</strong></div>
             <div class="detail-trust-item"><span class="detail-trust-label">Login required</span><strong>${tool.no_login ? 'No' : 'Yes'}</strong></div>
             <div class="detail-trust-item"><span class="detail-trust-label">Watermark</span><strong>${tool.no_watermark ? 'None' : 'Possible'}</strong></div>
             <div class="detail-trust-item"><span class="detail-trust-label">Open source</span><strong>${tool.open_source ? 'Yes' : 'No'}</strong></div>
@@ -2007,6 +2055,10 @@
           </div>
 
           ${trustCardHtml(tool)}
+
+          ${tool.maker_changelog ? `<div class="maker-changelog"><strong>Maker update note</strong><p>${escapeHtml(tool.maker_changelog)}</p></div>` : ''}
+
+          ${claimBoxHtml(tool)}
 
           <details class="embed-box" id="embedBox">
             <summary>
@@ -2101,6 +2153,8 @@
 
     bindStarPicker();
     bindHelpfulButtons(tool.id);
+    const claimForm = $('claimForm');
+    if (claimForm) claimForm.addEventListener('submit', handleClaimSubmit);
   }
 
   function reviewCardHtml(rev) {
@@ -2372,6 +2426,7 @@
 
     const rows = [
       ['Pricing', t => `<span class="compare-value pricing-${pricingClass(t)}">${escapeHtml(pricingLabel(t))}</span>`],
+      ['Free limit', t => escapeHtml(t.free_limit || '100% Free')],
       ['Login required', t => t.no_login ? '<span class="compare-yes">No</span>' : '<span class="compare-no">Yes</span>'],
       ['No watermark', t => t.no_watermark ? '<span class="compare-yes">Yes</span>' : '<span class="compare-no">No</span>'],
       ['Open source', t => t.open_source ? '<span class="compare-yes">Yes</span>' : '<span class="compare-no">No</span>'],
@@ -3026,12 +3081,14 @@
       });
     });
 
-    const sections = ['home', 'top-apps', 'directory', 'my-tools', 'submit', 'faq'];
+    const sections = ['home', 'top-apps', 'directory', 'official-tools', 'my-tools', 'prompts', 'submit', 'faq'];
     if ('IntersectionObserver' in window) {
+      const dockMap = { directory: 'directory', 'official-tools': 'my-tools' };
       const observer = new IntersectionObserver((entries) => {
         entries.forEach(entry => {
           if (entry.isIntersecting) {
             qsa('.nav-link[data-scroll]').forEach(a => a.classList.toggle('active', a.dataset.scroll === entry.target.id));
+            qsa('#mobileDock [data-dock]').forEach(b => b.classList.toggle('active', b.dataset.dock === (dockMap[entry.target.id] || '')));
           }
         });
       }, { rootMargin: '-30% 0px -55% 0px', threshold: 0 });
@@ -3042,6 +3099,12 @@
   function initControls() {
     const search = $('searchInput');
     if (search) search.addEventListener('input', debounce((e) => setSearch(e.target.value), 180));
+
+    const promptSearch = $('promptSearch');
+    if (promptSearch) promptSearch.addEventListener('input', debounce((e) => {
+      state.promptSearch = e.target.value;
+      renderPrompts();
+    }, 160));
 
     const paletteInput = $('paletteInput');
     const paletteResults = $('paletteResults');
@@ -3357,6 +3420,60 @@
     `;
   }
 
+  // ----------------------------- Claim listing -----------------------------
+  function claimBoxHtml(tool) {
+    if (tool.is_verified_maker) {
+      return `<div class="claim-box claim-box-verified"><strong>Verified Maker ✓</strong><span>This listing is claimed and verified by its maker.</span></div>`;
+    }
+    return `
+      <details class="claim-box" id="claimBox">
+        <summary>
+          <span>Own this tool? Claim listing</span>
+          <span class="embed-summary-hint">Get a Verified Maker badge</span>
+        </summary>
+        <form class="claim-form" id="claimForm" data-claim-tool="${escapeHtml(tool.id)}" novalidate>
+          <p class="muted small">Claim this listing to earn a <strong>Verified Maker ✓</strong> badge. Show the UseKit badge on your site and paste the link below.</p>
+          <div class="claim-grid">
+            <label class="field"><span class="field-label">Your name / company *</span><input class="input" name="maker_name" required maxlength="120" /></label>
+            <label class="field"><span class="field-label">Contact email *</span><input class="input" name="maker_email" type="email" required maxlength="160" /></label>
+          </div>
+          <label class="field"><span class="field-label">Backlink URL (where you show the badge)</span><input class="input" name="backlink_url" placeholder="https://your-site.com" maxlength="500" /></label>
+          <label class="field"><span class="field-label">Notes</span><textarea class="input textarea" name="notes" rows="2" maxlength="1000"></textarea></label>
+          <div class="claim-badge-preview">
+            <span class="embed-fallback-badge"><span class="embed-fallback-mark">U</span> Featured on UseKit</span>
+            <pre class="embed-snippet">${escapeHtml(embedSnippet(tool))}</pre>
+          </div>
+          <div class="form-feedback" id="claimFeedback" aria-live="polite"></div>
+          <div class="form-actions"><button class="btn btn-dark btn-small" type="submit" id="claimSubmitBtn">Submit claim</button></div>
+        </form>
+      </details>
+    `;
+  }
+
+  async function handleClaimSubmit(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const toolId = form.dataset.claimTool;
+    const feedback = $('claimFeedback');
+    const btn = $('claimSubmitBtn');
+    const payload = {
+      maker_name: form.maker_name.value.trim(),
+      maker_email: form.maker_email.value.trim(),
+      backlink_url: form.backlink_url.value.trim(),
+      notes: form.notes.value.trim()
+    };
+    if (btn) { btn.disabled = true; btn.textContent = 'Submitting...'; }
+    try {
+      const data = await api(`/api/tools/${encodeURIComponent(toolId)}/claim`, { method: 'POST', body: payload });
+      setFeedback(feedback, data.message || 'Claim submitted.', 'success');
+      showToast('Claim submitted for review.', 'success');
+    } catch (err) {
+      setFeedback(feedback, err.message || 'Could not submit claim.', 'error');
+    } finally {
+      if (btn && document.body.contains(btn)) { btn.disabled = false; btn.textContent = 'Submit claim'; }
+    }
+  }
+
   // ----------------------------- Similar alternatives -----------------------------
   function similarTools(tool, limit = 3) {
     const baseTags = new Set((tool.tags || []).map(t => String(t).toLowerCase()));
@@ -3390,6 +3507,250 @@
         </div>
       </div>
     `;
+  }
+
+  // ----------------------------- File & link drop router -----------------------------
+  function formatBytes(bytes) {
+    const n = Number(bytes || 0);
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+
+  function showDropSuggestions(label, terms) {
+    const wrap = $('dropRouterResults');
+    if (!wrap) return;
+    const lowerTerms = terms.map(t => String(t).toLowerCase());
+    const matches = state.tools
+      .map(t => {
+        const hay = searchHaystack(t);
+        const score = lowerTerms.reduce((s, term) => s + (hay.includes(term) ? 1 : 0), 0);
+        return { t, score };
+      })
+      .filter(x => x.score > 0)
+      .sort((a, b) => (Number(b.t.is_my_tool) - Number(a.t.is_my_tool)) || (b.score - a.score) || (b.t.upvotes - a.t.upvotes))
+      .slice(0, 5)
+      .map(x => x.t);
+    state.dropTerms = terms;
+    wrap.hidden = false;
+    wrap.innerHTML = `
+      <div class="drop-router-head"><strong>${escapeHtml(label)}</strong><span class="muted small">${matches.length ? 'Best matching tools' : 'No exact match yet'}</span></div>
+      <div class="drop-router-chips">
+        ${matches.map(t => `<button class="drop-suggestion" data-drop-open="${escapeHtml(t.id)}" type="button">${t.is_my_tool ? '<span class="drop-official" aria-hidden="true">✦</span>' : ''}${escapeHtml(t.name)}<span class="drop-suggestion-cat">${escapeHtml(t.category || '')}</span></button>`).join('')}
+        ${!matches.length ? `<button class="drop-suggestion" data-drop-search="${escapeHtml(terms.join(' '))}" type="button">Search “${escapeHtml(terms.join(' '))}” in the directory</button>` : ''}
+      </div>
+    `;
+    qsa('[data-drop-open]', wrap).forEach(btn => btn.addEventListener('click', () => openAppModal(btn.dataset.dropOpen)));
+    qsa('[data-drop-search]', wrap).forEach(btn => btn.addEventListener('click', () => {
+      if ($('searchInput')) { $('searchInput').value = btn.dataset.dropSearch; setSearch(btn.dataset.dropSearch); }
+      scrollToSection('directory');
+    }));
+  }
+
+  function routeFile(file) {
+    const ext = (String(file.name || '').split('.').pop() || '').toLowerCase();
+    const entry = DROP_FILE_MAP.find(m => m.ext.includes(ext));
+    const terms = entry ? entry.terms : [ext || 'tool', 'convert'];
+    const label = `${entry ? entry.label : 'File'} · ${file.name}${file.size ? ` (${formatBytes(file.size)})` : ''}`;
+    showDropSuggestions(label, terms);
+  }
+
+  function routeUrl(raw) {
+    const value = String(raw || '').trim();
+    if (!value) return;
+    let host = '';
+    try { host = new URL(/^https?:\/\//i.test(value) ? value : 'https://' + value).hostname.replace(/^www\./i, '').toLowerCase(); } catch { host = ''; }
+    if (!host) { showToast('That does not look like a URL.', 'error'); return; }
+    const entry = DROP_DOMAIN_MAP.find(m => m.match.some(d => host === d || host.endsWith('.' + d)));
+    const terms = entry ? entry.terms : host.split(/[.-]/).filter(w => w.length > 2);
+    showDropSuggestions(`${entry ? entry.label : 'Link'} · ${host}`, terms.length ? terms : ['web', 'tool']);
+  }
+
+  function initDropRouter() {
+    const zone = $('dropRouterZone');
+    const fileInput = $('dropRouterFile');
+    const urlInput = $('dropRouterUrl');
+    if (!zone) return;
+    const openPicker = () => { if (fileInput) fileInput.click(); };
+    zone.addEventListener('click', openPicker);
+    zone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPicker(); } });
+    ['dragenter', 'dragover'].forEach(evt => zone.addEventListener(evt, (e) => { e.preventDefault(); zone.classList.add('dragging'); }));
+    ['dragleave', 'drop'].forEach(evt => zone.addEventListener(evt, (e) => { e.preventDefault(); zone.classList.remove('dragging'); }));
+    zone.addEventListener('drop', (e) => {
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) { routeFile(file); return; }
+      const text = e.dataTransfer ? (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain')) : '';
+      if (text) routeUrl(text);
+    });
+    if (fileInput) fileInput.addEventListener('change', () => {
+      if (fileInput.files && fileInput.files[0]) routeFile(fileInput.files[0]);
+      fileInput.value = '';
+    });
+    if (urlInput) {
+      urlInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); routeUrl(urlInput.value); } });
+      urlInput.addEventListener('paste', () => setTimeout(() => routeUrl(urlInput.value), 20));
+    }
+  }
+
+  // ----------------------------- Role modes -----------------------------
+  function initRoleModes() {
+    let saved = '';
+    try { saved = localStorage.getItem(ROLE_KEY) || ''; } catch { /* ignore */ }
+    if (saved && (saved === 'all' || ROLE_TERMS[saved])) state.roleMode = saved;
+    qsa('[data-role-mode]').forEach(btn => {
+      const active = btn.dataset.roleMode === state.roleMode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+      btn.addEventListener('click', () => {
+        state.roleMode = btn.dataset.roleMode;
+        try { localStorage.setItem(ROLE_KEY, state.roleMode); } catch { /* ignore */ }
+        qsa('[data-role-mode]').forEach(b => {
+          const on = b === btn;
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', String(on));
+        });
+        applyFilters();
+        renderTools();
+        renderPrompts();
+        highlightRoleStacks();
+        syncUrlState();
+      });
+    });
+  }
+
+  function highlightRoleStacks() {
+    const terms = state.roleMode === 'all' ? [] : (ROLE_TERMS[state.roleMode] || []);
+    qsa('[data-stack-id]').forEach(card => {
+      const stack = state.stacks.find(s => s.id === card.dataset.stackId);
+      const hay = stack ? `${stack.title || ''} ${stack.description || ''} ${(stack.tools || []).map(t => `${t.name || ''} ${t.category || ''}`).join(' ')}`.toLowerCase() : '';
+      card.classList.toggle('goal-highlight', terms.length > 0 && terms.some(term => hay.includes(term)));
+    });
+  }
+
+  // ----------------------------- Prompts & cheat-sheets -----------------------------
+  async function loadPrompts() {
+    try {
+      const data = await api('/api/prompts', { method: 'GET', headers: {}, credentials: 'omit' });
+      state.prompts = data.prompts || [];
+    } catch {
+      state.prompts = [];
+    }
+    renderPrompts();
+  }
+
+  function renderPrompts() {
+    const grid = $('promptsGrid');
+    if (!grid) return;
+    const filterWrap = $('promptFilters');
+    if (filterWrap) {
+      const cats = [...new Set(state.prompts.map(p => p.category))].sort();
+      filterWrap.innerHTML = [''].concat(cats).map(c =>
+        `<button class="pill-filter ${state.promptCategory === c ? 'active' : ''}" data-prompt-cat="${escapeHtml(c)}" type="button">${c ? escapeHtml(c) : 'All'}</button>`
+      ).join('');
+      qsa('[data-prompt-cat]', filterWrap).forEach(btn => btn.addEventListener('click', () => {
+        state.promptCategory = btn.dataset.promptCat;
+        renderPrompts();
+      }));
+    }
+    const q = state.promptSearch.trim().toLowerCase();
+    let list = state.prompts.slice();
+    if (state.roleMode !== 'all') list = list.filter(p => p.role_tag === state.roleMode || p.role_tag === 'all');
+    if (state.promptCategory) list = list.filter(p => p.category === state.promptCategory);
+    if (q) list = list.filter(p => `${p.title} ${p.category} ${p.prompt_text} ${p.role_tag}`.toLowerCase().includes(q));
+    const count = $('promptsCount');
+    if (count) count.textContent = String(list.length);
+    if (!list.length) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>No prompts match</h3><p>Try another category or role mode.</p></div>`;
+      return;
+    }
+    grid.innerHTML = list.map(p => `
+      <article class="prompt-card" data-prompt-id="${escapeHtml(p.id)}">
+        <div class="prompt-card-top">
+          <span class="prompt-cat">${escapeHtml(p.category)}</span>
+          <span class="prompt-role">${escapeHtml(p.role_tag || 'all')}</span>
+        </div>
+        <h3 class="prompt-title">${escapeHtml(p.title)}</h3>
+        <p class="prompt-text">${escapeHtml(p.prompt_text)}</p>
+        <div class="prompt-card-foot">
+          <span class="muted small">${Number(p.copies || 0)} copies</span>
+          <button class="btn-xs btn-xs-primary" data-copy-prompt="${escapeHtml(p.id)}" type="button">Copy</button>
+        </div>
+      </article>
+    `).join('');
+    qsa('[data-copy-prompt]', grid).forEach(btn => btn.addEventListener('click', () => copyPrompt(btn.dataset.copyPrompt, btn)));
+  }
+
+  async function copyPrompt(id, btn) {
+    const prompt = state.prompts.find(p => p.id === id);
+    if (!prompt) return;
+    try {
+      await navigator.clipboard.writeText(prompt.prompt_text);
+      prompt.copies = Number(prompt.copies || 0) + 1;
+      if (btn) {
+        btn.textContent = 'Copied ✓';
+        setTimeout(() => { if (btn.isConnected) btn.textContent = 'Copy'; }, 1600);
+      }
+      const card = btn && btn.closest('.prompt-card');
+      const foot = card ? card.querySelector('.prompt-card-foot .muted') : null;
+      if (foot) foot.textContent = `${prompt.copies} copies`;
+      api(`/api/prompts/${encodeURIComponent(id)}/copy`, { method: 'POST', body: {} }).catch(() => {});
+      showToast('Prompt copied.', 'success');
+    } catch {
+      showToast('Could not copy - select the text manually.', 'error');
+    }
+  }
+
+  // ----------------------------- Browser bookmarklet -----------------------------
+  function bookmarkletCode() {
+    const origin = window.location.origin;
+    return `javascript:(function(){var u=encodeURIComponent(location.href),t=encodeURIComponent(document.title);window.open('${origin}/?submit_url='+u+'&submit_title='+t,'_blank');})();`;
+  }
+
+  function initBookmarklet() {
+    const code = bookmarkletCode();
+    const link = $('bookmarkletLink');
+    if (link) link.setAttribute('href', code);
+    const pre = $('bookmarkletCode');
+    if (pre) pre.textContent = code;
+    if ($('copyBookmarkletBtn')) $('copyBookmarkletBtn').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(code); showToast('Bookmarklet code copied.', 'success'); }
+      catch { showToast('Could not copy the bookmarklet.', 'error'); }
+    });
+    if ($('footerBookmarklet')) $('footerBookmarklet').addEventListener('click', () => {
+      const modal = $('bookmarkletModal');
+      if (!modal) return;
+      modal.classList.add('open');
+      modal.setAttribute('aria-hidden', 'false');
+      document.body.classList.add('modal-open');
+    });
+    if ($('bookmarkletClose')) $('bookmarkletClose').addEventListener('click', () => {
+      const modal = $('bookmarkletModal');
+      if (!modal) return;
+      modal.classList.remove('open');
+      modal.setAttribute('aria-hidden', 'true');
+      syncBodyLock();
+    });
+    if ($('bookmarkletModal')) $('bookmarkletModal').addEventListener('click', (e) => {
+      if (e.target === $('bookmarkletModal')) $('bookmarkletClose').click();
+    });
+  }
+
+  function handleSubmitUrlParams() {
+    const params = new URLSearchParams(location.search);
+    const rawUrl = params.get('submit_url');
+    if (!rawUrl) return;
+    const title = params.get('submit_title') || '';
+    const form = $('submitToolForm');
+    if (!form) return;
+    const nameEl = form.elements.namedItem('name');
+    const urlEl = form.elements.namedItem('url');
+    if (nameEl) nameEl.value = String(title).slice(0, 80);
+    if (urlEl) urlEl.value = rawUrl;
+    setTimeout(() => {
+      scrollToSection('submit');
+      if (nameEl) { try { nameEl.focus(); } catch { /* ignore */ } }
+    }, 400);
+    showToast('Page loaded into the Submit Tool form - review and submit.', 'success');
   }
 
   // ----------------------------- Pomodoro focus timer -----------------------------
@@ -3935,6 +4296,10 @@
     bindMyTools();
     bindQuickUtilities();
     bindGrowthFeatures();
+    initDropRouter();
+    initRoleModes();
+    initBookmarklet();
+    handleSubmitUrlParams();
     initPWA();
     loadRecent();
 
@@ -3972,6 +4337,7 @@
 
     const stacksPromise = loadStacks();
     const officialPromise = loadOfficialTools();
+    const promptsPromise = loadPrompts();
     try {
       await loadTools();
     } catch (err) {
@@ -3988,6 +4354,7 @@
     }
     await stacksPromise;
     await officialPromise;
+    await promptsPromise;
 
     if ($('searchInput')) $('searchInput').value = state.search;
     if ($('sortSelect')) $('sortSelect').value = state.sort;

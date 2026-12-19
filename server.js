@@ -534,7 +534,8 @@ function startHealthChecker() {
 /* ----------------------------- Public API ----------------------------- */
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, mode: db.mode, time: new Date().toISOString(), cors: { allowedOrigins: ALLOWED_ORIGINS }, cookies: { secure: COOKIE_SECURE, sameSite: COOKIE_SAMESITE } });
+  // Keep-alive endpoint for free uptime monitors: no DB queries, instant reply.
+  res.json({ ok: true, db: db.mode, ts: Date.now(), mode: db.mode, time: new Date().toISOString(), cors: { allowedOrigins: ALLOWED_ORIGINS }, cookies: { secure: COOKIE_SECURE, sameSite: COOKIE_SAMESITE } });
 });
 
 // Auth
@@ -619,6 +620,10 @@ function toolCard(t) {
     reports_count: Number(t.reports_count || 0),
     upvotes: Number(t.upvotes || 0),
     trust_score: seo.computeTrustScore(t),
+    free_limit: t.free_limit || '100% Free',
+    is_verified_maker: !!t.is_verified_maker,
+    maker_changelog: t.maker_changelog || '',
+    is_promoted: !!t.is_promoted,
     created_at: t.created_at
   };
 }
@@ -663,6 +668,70 @@ app.get('/api/my-tools', async (req, res) => {
   } catch (e) {
     console.error('List official tools error:', e);
     res.status(500).json({ error: 'Failed to load My Tools.' });
+  }
+});
+
+/* ----------------------------- Prompts & cheat-sheets (public) ----------------------------- */
+
+app.get('/api/prompts', async (req, res) => {
+  try {
+    const prompts = await db.listPrompts();
+    res.json({ prompts });
+  } catch (e) {
+    console.error('List prompts error:', e);
+    res.status(500).json({ error: 'Failed to load prompts.' });
+  }
+});
+
+app.post('/api/prompts/:id/copy', async (req, res) => {
+  try {
+    const copies = await db.incrementPromptCopies(req.params.id);
+    res.json({ ok: true, copies });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to track copy.' });
+  }
+});
+
+/* ----------------------------- Maker claim (public) ----------------------------- */
+
+app.post('/api/tools/:id/claim', async (req, res) => {
+  try {
+    const tool = await db.getToolById(req.params.id);
+    if (!tool || tool.status !== 'approved') return res.status(404).json({ error: 'Tool not found.' });
+    const maker_name = safeStr(req.body && req.body.maker_name, 120);
+    const maker_email = safeStr(req.body && req.body.maker_email, 160).toLowerCase();
+    const backlink_url_raw = safeStr(req.body && req.body.backlink_url, 500);
+    const notes = safeStr(req.body && req.body.notes, 1000);
+    if (maker_name.length < 2) return res.status(400).json({ error: 'Please enter your name or company.' });
+    if (!isValidEmail(maker_email)) return res.status(400).json({ error: 'Please enter a valid contact email.' });
+    const backlink_url = backlink_url_raw ? normalizeUrl(backlink_url_raw) : '';
+    if (backlink_url_raw && !backlink_url) return res.status(400).json({ error: 'That backlink URL is not valid.' });
+    const claim = await db.createToolClaim({ tool_id: tool.id, maker_name, maker_email, backlink_url, notes });
+    res.json({ ok: true, claim: { id: claim.id, status: claim.status }, message: 'Claim submitted. An admin will review it shortly.' });
+  } catch (e) {
+    console.error('Tool claim error:', e);
+    res.status(500).json({ error: 'Could not submit your claim.' });
+  }
+});
+
+/* ----------------------------- Sponsor inquiries (public) ----------------------------- */
+
+app.post('/api/sponsor-inquiries', async (req, res) => {
+  try {
+    const tool_name = safeStr(req.body && req.body.tool_name, 120);
+    const website_url_raw = safeStr(req.body && req.body.website_url, 500);
+    const contact_email = safeStr(req.body && req.body.contact_email, 160).toLowerCase();
+    const message = safeStr(req.body && req.body.message, 2000);
+    if (tool_name.length < 2) return res.status(400).json({ error: 'Tool name is required.' });
+    const website_url = website_url_raw ? normalizeUrl(website_url_raw) : '';
+    if (website_url_raw && !website_url) return res.status(400).json({ error: 'That website URL is not valid.' });
+    if (!isValidEmail(contact_email)) return res.status(400).json({ error: 'Please enter a valid contact email.' });
+    if (message.length < 10) return res.status(400).json({ error: 'Tell us a little about what you want to promote (10+ characters).' });
+    await db.createSponsorInquiry({ tool_name, website_url, contact_email, message });
+    res.json({ ok: true, message: 'Thanks! We received your inquiry and will reply by email.' });
+  } catch (e) {
+    console.error('Sponsor inquiry error:', e);
+    res.status(500).json({ error: 'Could not send your inquiry.' });
   }
 });
 
@@ -1131,6 +1200,10 @@ app.post('/api/admin/tools', requireAdmin, async (req, res) => {
     const featured = !!req.body.featured;
     const is_new = !!req.body.is_new;
     const isMyTool = !!req.body.is_my_tool;
+    const isPromoted = !!req.body.is_promoted;
+    const isVerifiedMaker = !!req.body.is_verified_maker;
+    const freeLimit = safeStr(req.body.free_limit, 80) || '100% Free';
+    const makerChangelog = safeStr(req.body.maker_changelog, 2000);
     const trending_score = Math.max(0, Math.min(100, Number(req.body.trending_score || 0)));
     let logo = safeStr(req.body.logo, 1000);
     if (logo) logo = normalizeUrl(logo) || '';
@@ -1153,7 +1226,11 @@ app.post('/api/admin/tools', requireAdmin, async (req, res) => {
       no_watermark: parseBool(req.body.no_watermark, true),
       open_source: parseBool(req.body.open_source, false),
       is_my_tool: isMyTool,
-      source_type: adminSourceType(req.body, isMyTool)
+      source_type: adminSourceType(req.body, isMyTool),
+      is_promoted: isPromoted,
+      is_verified_maker: isVerifiedMaker,
+      free_limit: freeLimit,
+      maker_changelog: makerChangelog
     });
     res.json({ ok: true, tool });
   } catch (e) {
@@ -1186,6 +1263,10 @@ app.put('/api/admin/tools/:id', requireAdmin, async (req, res) => {
     if (req.body.no_login !== undefined) patch.no_login = parseBool(req.body.no_login, true);
     if (req.body.no_watermark !== undefined) patch.no_watermark = parseBool(req.body.no_watermark, true);
     if (req.body.open_source !== undefined) patch.open_source = parseBool(req.body.open_source, false);
+    if (req.body.free_limit !== undefined) patch.free_limit = safeStr(req.body.free_limit, 80) || '100% Free';
+    if (req.body.is_promoted !== undefined) patch.is_promoted = !!req.body.is_promoted;
+    if (req.body.is_verified_maker !== undefined) patch.is_verified_maker = !!req.body.is_verified_maker;
+    if (req.body.maker_changelog !== undefined) patch.maker_changelog = safeStr(req.body.maker_changelog, 2000);
     if (req.body.is_my_tool !== undefined) {
       patch.is_my_tool = !!req.body.is_my_tool;
       // Official tools are always live: a marked "My Tool" must never sit hidden in pending.
@@ -1477,6 +1558,91 @@ app.delete('/api/admin/reports/:id', requireAdmin, async (req, res) => {
     res.status(500).json({ error: 'Failed to delete report.' });
   }
 });
+
+/* ----------------------------- Admin: creator claims ----------------------------- */
+
+app.get('/api/admin/claims', requireAdmin, async (req, res) => {
+  try {
+    const claims = await db.listToolClaims();
+    res.json({ claims });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load claims.' });
+  }
+});
+
+app.post('/api/admin/claims/:id/approve', requireAdmin, async (req, res) => {
+  try {
+    const claim = await db.getToolClaimById(req.params.id);
+    if (!claim) return res.status(404).json({ error: 'Claim not found.' });
+    await db.setToolClaimStatus(claim.id, 'approved');
+    const tool = await db.updateTool(claim.tool_id, { is_verified_maker: true });
+    if (!tool) return res.status(404).json({ error: 'Tool for this claim no longer exists.' });
+    res.json({ ok: true, tool: toolCard(tool), message: 'Claim approved - maker badge enabled.' });
+  } catch (e) {
+    console.error('Approve claim error:', e);
+    res.status(500).json({ error: 'Failed to approve claim.' });
+  }
+});
+
+app.post('/api/admin/claims/:id/reject', requireAdmin, async (req, res) => {
+  try {
+    const claim = await db.getToolClaimById(req.params.id);
+    if (!claim) return res.status(404).json({ error: 'Claim not found.' });
+    await db.setToolClaimStatus(claim.id, 'rejected');
+    res.json({ ok: true, message: 'Claim rejected.' });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to reject claim.' });
+  }
+});
+
+/* ----------------------------- Admin: prompts & cheat-sheets ----------------------------- */
+
+app.post('/api/admin/prompts', requireAdmin, async (req, res) => {
+  try {
+    const title = safeStr(req.body && req.body.title, 140);
+    const prompt_text = safeStr(req.body && req.body.prompt_text, 4000);
+    const category = safeStr(req.body && req.body.category, 40) || 'General';
+    const role_tag = safeStr(req.body && req.body.role_tag, 30) || 'all';
+    if (title.length < 3) return res.status(400).json({ error: 'Give the prompt a title (3+ characters).' });
+    if (prompt_text.length < 10) return res.status(400).json({ error: 'Prompt text is too short.' });
+    const prompt = await db.createPrompt({ title, category, role_tag, prompt_text });
+    res.json({ ok: true, prompt });
+  } catch (e) {
+    console.error('Create prompt error:', e);
+    res.status(500).json({ error: 'Failed to create prompt.' });
+  }
+});
+
+app.delete('/api/admin/prompts/:id', requireAdmin, async (req, res) => {
+  try {
+    const removed = await db.deletePrompt(req.params.id);
+    if (!removed) return res.status(404).json({ error: 'Prompt not found.' });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to delete prompt.' });
+  }
+});
+
+/* ----------------------------- Admin: sponsor inquiries ----------------------------- */
+
+app.get('/api/admin/inquiries', requireAdmin, async (req, res) => {
+  try {
+    const inquiries = await db.listSponsorInquiries();
+    res.json({ inquiries });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to load inquiries.' });
+  }
+});
+
+app.delete('/api/admin/inquiries/:id', requireAdmin, async (req, res) => {
+  try {
+    const removed = await db.deleteSponsorInquiry(req.params.id);
+    if (!removed) return res.status(404).json({ error: 'Inquiry not found.' });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: 'Failed to delete inquiry.' });
+  }
+});
 /* ----------------------------- SEO: sitemap + robots ----------------------------- */
 
 function getBaseUrl(req) {
@@ -1497,9 +1663,19 @@ app.get('/sitemap.xml', async (req, res) => {
     const staticUrls = [
       { loc: `${base}/`, changefreq: 'daily', priority: '1.0' },
       { loc: `${base}/my-tools`, changefreq: 'daily', priority: '0.95' },
+      { loc: `${base}/trending`, changefreq: 'daily', priority: '0.9' },
+      { loc: `${base}/start`, changefreq: 'monthly', priority: '0.5' },
+      { loc: `${base}/advertise`, changefreq: 'monthly', priority: '0.5' },
       { loc: `${base}/?sort=top`, changefreq: 'daily', priority: '0.8' },
       { loc: `${base}/?sort=new`, changefreq: 'daily', priority: '0.8' }
     ];
+    for (const topic of seo.BEST_TOPICS) {
+      staticUrls.push({ loc: `${base}/best/${topic.slug}`, changefreq: 'daily', priority: '0.8' });
+    }
+    const cardsForPairs = tools.map(toolCard);
+    for (const [a, b] of seo.compareSitemapPairs(cardsForPairs, 30)) {
+      staticUrls.push({ loc: `${base}/compare/${encodeURIComponent(a.slug)}-vs-${encodeURIComponent(b.slug)}`, changefreq: 'weekly', priority: '0.6' });
+    }
     const categories = [...new Set(tools.map(t => t.category).filter(Boolean))];
     for (const c of categories) {
       staticUrls.push({ loc: `${base}/category/${encodeURIComponent(c)}`, changefreq: 'weekly', priority: '0.6' });
@@ -1825,6 +2001,253 @@ app.get('/category/:cat', (req, res) => {
 // Admin page: versioned assets so a deploy never mixes old CSS with new HTML.
 app.get('/admin', (req, res) => sendVersionedHtml(res, 'admin.html'));
 
+/* ----------------------------- SEO landing pages: /best, /compare, /trending ----------------------------- */
+
+const BRAND_MARK_SVG = `<span class="brand-mark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="2.5" width="19" height="19" rx="6" fill="#0B0F19"/><path d="M7.5 8.2v4.4a4.5 4.5 0 0 0 9 0V8.2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/><circle cx="16.6" cy="7.4" r="1.4" fill="#2563EB"/></svg></span>`;
+
+function weeklyUsers(tool, ratingCount) {
+  return Math.max(120, Number(tool.clicks || 0) + Math.round(Number(ratingCount || 0) * 2.5));
+}
+
+function formatNumberServer(n) {
+  return Number(n || 0).toLocaleString('en-US');
+}
+
+function renderLandingPage(req, {
+  title, description, canonicalPath, h1, sub, tools = [], relatedLinks = [], bodyExtra = '', listName = '', faq = null
+}) {
+  const base = getBaseUrl(req);
+  const canonical = base + canonicalPath;
+  const cards = (tools || []).map(toolCard);
+  const seoOut = seo.buildSeoHeadAndSchema(cards, {
+    title,
+    description,
+    url: canonical,
+    canonical,
+    origin: base,
+    listName: listName || h1,
+    breadcrumbs: [{ name: 'Home', url: base + '/' }, { name: h1, url: canonical }],
+    faq: faq || undefined
+  });
+  const cardsHtml = seo.renderSsrToolListHtml(cards);
+  const related = relatedLinks.map(l => `<a class="landing-related-link" href="${escapeHtml(l.href)}">${escapeHtml(l.label)}</a>`).join('');
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <title>${escapeHtml(seoOut.title)}</title>
+  <meta name="description" content="${escapeHtml(seoOut.description)}" />
+  <meta name="theme-color" content="#EEF4FF" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="alternate" type="application/rss+xml" title="UseKit RSS" href="/rss.xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  ${seoOut.headHtml}
+</head>
+<body class="landing-body">
+  <div class="page-bg" aria-hidden="true"><div class="page-glow page-glow-a"></div><div class="page-glow page-glow-b"></div><div class="page-grid"></div></div>
+  <header class="site-header scrolled">
+    <div class="container nav-wrap">
+      <a class="brand" href="/" aria-label="UseKit home">
+        ${BRAND_MARK_SVG}
+        <span class="brand-name">UseKit</span>
+      </a>
+      <nav class="nav-links landing-nav" aria-label="UseKit pages">
+        <a href="/">Directory</a>
+        <a href="/my-tools">My Tools</a>
+        <a href="/trending">Trending</a>
+        <a href="/start">Start Page</a>
+        <a href="/advertise">Advertise</a>
+      </nav>
+      <div class="nav-actions"><a class="btn btn-dark btn-small" href="/">Open Store</a></div>
+    </div>
+  </header>
+  <main class="landing-main">
+    <div class="container">
+      <nav class="landing-breadcrumbs" aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">${escapeHtml(h1)}</span></nav>
+      <header class="landing-head">
+        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>${escapeHtml(listName || 'Curated on UseKit')}</p>
+        <h1 class="landing-title">${escapeHtml(h1)}</h1>
+        <p class="landing-sub">${escapeHtml(sub)}</p>
+      </header>
+      ${bodyExtra}
+      ${cardsHtml
+        ? `<div class="tools-grid landing-grid">${cardsHtml}</div>`
+        : `<div class="empty-state"><h3>No tools here yet</h3><p>Check the full directory for more tools.</p><a class="btn btn-dark" href="/">Browse all tools</a></div>`}
+      ${related ? `<section class="landing-related" aria-label="Related pages"><h2 class="landing-related-title">Keep exploring</h2><div class="landing-related-links">${related}</div></section>` : ''}
+    </div>
+  </main>
+  <footer class="site-footer simple-footer">
+    <div class="container footer-bottom">
+      <span>© ${new Date().getFullYear()} UseKit. Built for the web.</span>
+      <span class="muted"><a href="/rss.xml">RSS</a> · <a href="/sitemap.xml">Sitemap</a> · <a href="/advertise">Advertise</a></span>
+    </div>
+  </footer>
+</body>
+</html>`;
+}
+
+function sendLanding(req, res, opts, status = 200) {
+  try {
+    const html = renderLandingPage(req, opts);
+    res.set('Cache-Control', 'no-cache');
+    res.status(status).type('html').send(versionAssets(html));
+  } catch (e) {
+    console.error('Landing page error:', e);
+    res.status(500).type('html').send('<h1>Something went wrong</h1><p><a href="/">Back to UseKit</a></p>');
+  }
+}
+
+app.get('/best/:topic', async (req, res) => {
+  const topic = seo.bestTopicBySlug(req.params.topic);
+  const relatedLinks = seo.BEST_TOPICS
+    .filter(t => !topic || t.slug !== topic.slug)
+    .slice(0, 8)
+    .map(t => ({ href: `/best/${t.slug}`, label: t.h1 }));
+  if (!topic) {
+    return sendLanding(req, res, {
+      title: 'Topic Not Found — UseKit',
+      description: 'That topic page does not exist. Browse the best free browser tools on UseKit instead.',
+      canonicalPath: `/best/${encodeURIComponent(req.params.topic)}`,
+      h1: 'Topic not found',
+      sub: 'Try one of our curated topics below.',
+      tools: [],
+      relatedLinks
+    }, 404);
+  }
+  try {
+    const all = await db.listTools({ status: 'approved' });
+    const tools = seo.toolsForBestTopic(topic, all);
+    const ratings = await db.getRatingSummary(tools.map(t => t.id));
+    const enriched = tools.map(t => ({ ...t, rating_avg: ratings[t.id] ? ratings[t.id].avg : 0, rating_count: ratings[t.id] ? ratings[t.id].count : 0 }));
+    sendLanding(req, res, {
+      title: `${topic.h1} (${enriched.length}) — UseKit`,
+      description: topic.description,
+      canonicalPath: `/best/${topic.slug}`,
+      h1: topic.h1,
+      sub: topic.description,
+      tools: enriched,
+      listName: `${topic.label} · ${enriched.length} tool${enriched.length === 1 ? '' : 's'}`,
+      relatedLinks
+    });
+  } catch (e) {
+    console.error('Best topic error:', e);
+    res.status(500).type('html').send('<h1>Could not load this page</h1><p><a href="/">Back to UseKit</a></p>');
+  }
+});
+
+app.get('/compare/:pair', async (req, res) => {
+  const pair = String(req.params.pair || '');
+  const splitAt = pair.toLowerCase().indexOf('-vs-');
+  const aSlug = splitAt > 0 ? pair.slice(0, splitAt) : '';
+  const bSlug = splitAt > 0 ? pair.slice(splitAt + 4) : '';
+  let a = null;
+  let b = null;
+  if (aSlug && bSlug) {
+    a = await db.getToolBySlug(aSlug).catch(() => null);
+    b = await db.getToolBySlug(bSlug).catch(() => null);
+  }
+  const canonicalPath = `/compare/${encodeURIComponent(pair)}`;
+  if (!a || !b || a.status !== 'approved' || b.status !== 'approved' || a.id === b.id) {
+    return sendLanding(req, res, {
+      title: 'Comparison Not Found — UseKit',
+      description: 'We could not find both tools for that comparison. Browse all browser tools on UseKit.',
+      canonicalPath,
+      h1: 'Comparison not found',
+      sub: 'Both tools need to exist for a side-by-side comparison.',
+      tools: [],
+      relatedLinks: [{ href: '/', label: 'Browse all tools' }, { href: '/trending', label: 'Trending tools' }]
+    }, 404);
+  }
+  const ratings = await db.getRatingSummary([a.id, b.id]);
+  const ra = ratings[a.id] || { avg: 0, count: 0 };
+  const rb = ratings[b.id] || { avg: 0, count: 0 };
+  const row = (label, va, vb) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${va}</td><td>${vb}</td></tr>`;
+  const yesNo = v => v ? '<span class="compare-yes">Yes</span>' : '<span class="compare-no">No</span>';
+  const table = `
+    <div class="compare-ssr-wrap">
+      <table class="compare-table compare-ssr-table">
+        <thead><tr><th class="compare-row-label">Feature</th><th>${escapeHtml(a.name)}</th><th>${escapeHtml(b.name)}</th></tr></thead>
+        <tbody>
+          ${row('Pricing', escapeHtml(a.pricing || 'free'), escapeHtml(b.pricing || 'free'))}
+          ${row('Free Limit', escapeHtml(a.free_limit || '100% Free'), escapeHtml(b.free_limit || '100% Free'))}
+          ${row('No Signup Required', yesNo(a.no_login), yesNo(b.no_login))}
+          ${row('No Watermark', yesNo(a.no_watermark), yesNo(b.no_watermark))}
+          ${row('Open Source', yesNo(a.open_source), yesNo(b.open_source))}
+          ${row('Trust Score', `${seo.computeTrustScore(a)}/100`, `${seo.computeTrustScore(b)}/100`)}
+          ${row('Rating', ra.count ? `★ ${ra.avg.toFixed(1)} (${ra.count})` : '★ New', rb.count ? `★ ${rb.avg.toFixed(1)} (${rb.count})` : '★ New')}
+          ${row('Uptime Speed', escapeHtml(a.uptime_status === 'online' ? `Online${a.uptime_ms ? ` · ${a.uptime_ms}ms` : ''}` : a.uptime_status === 'slow' ? 'Slow' : a.uptime_status === 'offline' ? 'Offline' : 'Not checked'), escapeHtml(b.uptime_status === 'online' ? `Online${b.uptime_ms ? ` · ${b.uptime_ms}ms` : ''}` : b.uptime_status === 'slow' ? 'Slow' : b.uptime_status === 'offline' ? 'Offline' : 'Not checked'))}
+          ${row('Weekly Users', formatNumberServer(weeklyUsers(a, ra.count)), formatNumberServer(weeklyUsers(b, rb.count)))}
+          ${row('Launch', `<a class="btn btn-dark btn-small" href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer">Launch ↗</a>`, `<a class="btn btn-dark btn-small" href="${escapeHtml(b.url)}" target="_blank" rel="noopener noreferrer">Launch ↗</a>`)}
+        </tbody>
+      </table>
+    </div>`;
+  sendLanding(req, res, {
+    title: `${a.name} vs ${b.name} — Compare on UseKit`,
+    description: `Side-by-side comparison of ${a.name} and ${b.name}: pricing, free limits, trust score, uptime speed and more.`,
+    canonicalPath,
+    h1: `${a.name} vs ${b.name}`,
+    sub: 'Honest facts side by side so you can pick the right tool for the job.',
+    tools: [{ ...a, rating_avg: ra.avg, rating_count: ra.count }, { ...b, rating_avg: rb.avg, rating_count: rb.count }],
+    listName: 'Side-by-side comparison',
+    bodyExtra: table,
+    relatedLinks: [
+      { href: `/tool/${encodeURIComponent(a.slug)}`, label: `${a.name} details` },
+      { href: `/tool/${encodeURIComponent(b.slug)}`, label: `${b.name} details` },
+      { href: `/best/${(a.category || 'Other').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-tools`, label: `More ${a.category || 'web'} tools` }
+    ]
+  });
+});
+
+app.get('/trending', async (req, res) => {
+  try {
+    const tools = await getSsrTools();
+    const ranked = tools.slice()
+      .sort((a, b) => ((b.upvotes * 10 + b.clicks) - (a.upvotes * 10 + a.clicks)) || String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .slice(0, 24);
+    sendLanding(req, res, {
+      title: 'Trending Browser Tools This Week — UseKit',
+      description: 'The fastest-rising web tools this week on UseKit, ranked by upvotes, launches and freshness.',
+      canonicalPath: '/trending',
+      h1: 'Trending this week',
+      sub: 'Rising tools ranked by upvotes, launches and freshness. Updated continuously.',
+      tools: ranked,
+      listName: 'Weekly trending tools',
+      relatedLinks: [
+        { href: '/', label: 'Full directory' },
+        { href: '/my-tools', label: 'My Tools' },
+        { href: '/best/ai-tools', label: 'Best AI tools' },
+        { href: '/best/developer-tools', label: 'Best developer tools' }
+      ]
+    });
+  } catch (e) {
+    console.error('Trending page error:', e);
+    res.status(500).type('html').send('<h1>Could not load trending tools</h1><p><a href="/">Back to UseKit</a></p>');
+  }
+});
+
+app.get('/rss.xml', async (req, res) => {
+  try {
+    const base = getBaseUrl(req);
+    const tools = await db.listTools({ status: 'approved' });
+    const latest = tools.slice()
+      .sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')))
+      .slice(0, 25);
+    res.set('Cache-Control', 'public, max-age=600');
+    res.type('application/rss+xml').send(seo.buildRssXml(latest, base));
+  } catch (e) {
+    console.error('RSS error:', e);
+    res.status(500).type('text/plain').send('Could not generate feed');
+  }
+});
+
+app.get('/start', (req, res) => sendVersionedHtml(res, 'start.html'));
+app.get('/advertise', (req, res) => sendVersionedHtml(res, 'advertise.html'));
+
 /* ----------------------------- Static + fallback ----------------------------- */
 
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -1848,7 +2271,100 @@ app.get('*', (req, res) => {
   sendVersionedHtml(res, 'index.html');
 });
 
-/* ----------------------------- Trending discovery scheduler ----------------------------- */
+/* ----------------------------- Prompt library seeding ----------------------------- */
+
+const DEFAULT_PROMPTS = [
+  {
+    title: 'Essay outline builder',
+    category: 'Writing',
+    role_tag: 'student',
+    prompt_text: 'Build a detailed essay outline about [TOPIC]. Give: a hook, thesis statement, 3 body paragraphs (each with a claim, 2 pieces of evidence to find, and a counter-argument), and a conclusion. Keep it neutral and academic, and list the sources I should look for.'
+  },
+  {
+    title: 'Summarize any article',
+    category: 'Research',
+    role_tag: 'student',
+    prompt_text: 'Summarize the following text in 5 bullet points (max 20 words each), then give one sentence of "why it matters". Finish with 3 open questions I should verify.\n\nTEXT:\n[PASTE HERE]'
+  },
+  {
+    title: 'Explain code like a teacher',
+    category: 'Development',
+    role_tag: 'developer',
+    prompt_text: 'Explain this code step by step for a beginner. For each block say what it does, why it exists, and what could break. Then suggest one concrete improvement.\n\nCODE:\n[PASTE HERE]'
+  },
+  {
+    title: 'Debug an error message',
+    category: 'Development',
+    role_tag: 'developer',
+    prompt_text: 'I got this error: [ERROR MESSAGE]. Here is the relevant code: [CODE]. List the 3 most likely causes ranked by probability, how to confirm each, and the minimal fix. Do not rewrite the whole file.'
+  },
+  {
+    title: 'Flashcards from my notes',
+    category: 'Study',
+    role_tag: 'student',
+    prompt_text: 'Turn these notes into 12 active-recall flashcards. Each card: one clear question on the front, a short answer on the back, and a difficulty label (easy/medium/hard). Avoid yes/no questions.\n\nNOTES:\n[PASTE HERE]'
+  },
+  {
+    title: 'Professional email reply',
+    category: 'Productivity',
+    role_tag: 'freelancer',
+    prompt_text: 'Draft a short, warm, professional reply to this email. Match the sender\'s tone, answer every question, and end with one clear next step. Keep it under 120 words.\n\nEMAIL:\n[PASTE HERE]'
+  },
+  {
+    title: 'Regex helper',
+    category: 'Development',
+    role_tag: 'developer',
+    prompt_text: 'Write a JavaScript regular expression that matches [WHAT I WANT]. Explain it piece by piece, list 3 example strings it should match and 3 it should reject, and warn about edge cases like unicode and empty strings.'
+  },
+  {
+    title: 'SQL query builder',
+    category: 'Development',
+    role_tag: 'developer',
+    prompt_text: 'Given this schema: [SCHEMA], write a SQL query that [GOAL]. Use clear aliases and comments, avoid SELECT *, and suggest an index that would make it fast. Show the expected result shape.'
+  },
+  {
+    title: 'Resume bullet improver',
+    category: 'Career',
+    role_tag: 'freelancer',
+    prompt_text: 'Rewrite these resume bullets using the formula: action verb + what I did + measurable result. Keep them honest, one line each, and do not invent numbers - mark [ADD METRIC] where I should.\n\nBULLETS:\n[PASTE HERE]'
+  },
+  {
+    title: 'Git commit message',
+    category: 'Development',
+    role_tag: 'developer',
+    prompt_text: 'Write a conventional-commit message for this diff: [PASTE DIFF]. Format: type(scope): short summary, then 2-4 bullet points explaining what changed and why. Choose the type carefully (feat, fix, refactor, docs, test...).'
+  },
+  {
+    title: 'Meeting notes to action items',
+    category: 'Productivity',
+    role_tag: 'freelancer',
+    prompt_text: 'Convert these meeting notes into a table: Owner | Action | Due date | Priority. Then list decisions made and open questions. Do not invent owners or dates that are not in the notes.\n\nNOTES:\n[PASTE HERE]'
+  },
+  {
+    title: 'Step-by-step math tutor',
+    category: 'Study',
+    role_tag: 'student',
+    prompt_text: 'Solve this math problem step by step: [PROBLEM]. After each step explain the rule you used. At the end, give a one-line check and create a similar practice problem with its answer hidden below.'
+  }
+];
+
+async function seedPromptsIfNeeded() {
+  const seeded = await db.getSetting('prompts_seeded');
+  if (seeded === '1') return;
+  const existing = await db.listPrompts();
+  if (existing.length > 0) {
+    // Respect an admin's own library; just remember that seeding is done.
+    await db.setSetting('prompts_seeded', '1');
+    return;
+  }
+  for (const prompt of DEFAULT_PROMPTS) {
+    await db.createPrompt(prompt);
+  }
+  await db.setSetting('prompts_seeded', '1');
+  console.log(`[seed] Seeded ${DEFAULT_PROMPTS.length} AI prompts & cheat-sheets.`);
+}
+
+/* ----------------------------- Discovery scheduler ----------------------------- */
 
 async function runDiscoveryIfDue() {
   try {
@@ -1898,6 +2414,7 @@ async function start() {
   await db.init();
   await seedAdminUser();
   await seedToolsIfNeeded();
+  await seedPromptsIfNeeded();
   // Defaults for the trending radar toggles (admin can change them later).
   for (const [key, value] of [['auto_discover_enabled', '1'], ['auto_discover_publish', '1']]) {
     try {

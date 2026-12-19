@@ -15,6 +15,9 @@
     stacks: [],
     requests: [],
     reports: [],
+    claims: [],
+    prompts: [],
+    inquiries: [],
     toolFilter: '',
     selectedIds: new Set()
   };
@@ -177,6 +180,24 @@
     renderReports();
   }
 
+  async function loadClaims() {
+    const data = await api('/api/admin/claims', { method: 'GET', headers: {} });
+    state.claims = data.claims || [];
+    renderClaims();
+  }
+
+  async function loadPromptsAdmin() {
+    const data = await api('/api/prompts', { method: 'GET', headers: {} });
+    state.prompts = data.prompts || [];
+    renderAdminPrompts();
+  }
+
+  async function loadInquiries() {
+    const data = await api('/api/admin/inquiries', { method: 'GET', headers: {} });
+    state.inquiries = data.inquiries || [];
+    renderInquiries();
+  }
+
   async function loadRadarSettings() {
     const data = await api('/api/admin/settings', { method: 'GET', headers: {} });
     const s = data.settings || {};
@@ -190,7 +211,7 @@
   }
 
   async function refreshAll() {
-    await Promise.all([loadSummary(), loadTools(), loadUsers(), loadReviews(), loadStacks(), loadRequests(), loadReports()]);
+    await Promise.all([loadSummary(), loadTools(), loadUsers(), loadReviews(), loadStacks(), loadRequests(), loadReports(), loadClaims(), loadPromptsAdmin(), loadInquiries()]);
   }
 
   // ----------------------------- Renderers -----------------------------
@@ -341,6 +362,8 @@
       <label class="field"><span class="field-label">Tags (comma)</span><input class="input" data-f="tags" value="${escapeHtml((t.tags||[]).join(', '))}"></label>
       <label class="field"><span class="field-label">Logo URL</span><input class="input" data-f="logo" value="${escapeHtml(t.logo || '')}"></label>
       <label class="field"><span class="field-label">Trending score</span><input class="input" data-f="trending_score" type="number" min="0" max="100" value="${Number(t.trending_score||0)}"></label>
+      <label class="field"><span class="field-label">Free limit</span><input class="input" data-f="free_limit" value="${escapeHtml(t.free_limit || '')}" placeholder="100% Free"></label>
+      <label class="field" style="grid-column: span 2;"><span class="field-label">Maker changelog</span><input class="input" data-f="maker_changelog" value="${escapeHtml(t.maker_changelog || '')}" placeholder="What changed?"></label>
       <label class="field"><span class="field-label">Status</span>
         <select class="input" data-f="status">
           <option value="approved" ${t.status==='approved'?'selected':''}>approved</option>
@@ -359,6 +382,8 @@
           <label class="check"><input type="checkbox" data-f="featured" ${t.featured?'checked':''}> Featured</label>
           <label class="check"><input type="checkbox" data-f="is_new" ${t.is_new?'checked':''}> New</label>
           <label class="check"><input type="checkbox" data-f="is_my_tool" ${t.is_my_tool?'checked':''}> My Tool (Official)</label>
+          <label class="check"><input type="checkbox" data-f="is_promoted" ${t.is_promoted?'checked':''}> Promoted</label>
+          <label class="check"><input type="checkbox" data-f="is_verified_maker" ${t.is_verified_maker?'checked':''}> Verified maker</label>
           <label class="check"><input type="checkbox" data-f="no_login" ${t.no_login !== false && t.no_login !== 0 ? 'checked' : ''}> No login</label>
           <label class="check"><input type="checkbox" data-f="no_watermark" ${t.no_watermark !== false && t.no_watermark !== 0 ? 'checked' : ''}> No watermark</label>
           <label class="check"><input type="checkbox" data-f="open_source" ${t.open_source?'checked':''}> Open source</label>
@@ -518,6 +543,145 @@
     }
   }
 
+  function renderClaims() {
+    const tbody = $('claimsTableBody');
+    const count = $('adminClaimCount');
+    if (count) count.textContent = String(state.claims.length);
+    if (!tbody) return;
+    if (!state.claims.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty-row">No creator claims yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = state.claims.slice(0, 100).map(c => `
+      <tr>
+        <td>
+          <div class="table-tool">
+            <div style="min-width:0;">
+              <div class="table-tool-name">${escapeHtml(c.tool_name || 'Deleted tool')}</div>
+              <div class="table-tool-url" title="${escapeHtml(c.tool_url || '')}">${escapeHtml(domainFromUrl(c.tool_url) || '')}</div>
+            </div>
+          </div>
+        </td>
+        <td>
+          <div class="table-strong">${escapeHtml(c.maker_name || '')}</div>
+          <div class="table-tool-url">${escapeHtml(c.maker_email || '')}</div>
+        </td>
+        <td>${c.backlink_url ? `<a class="inline-link" href="${escapeHtml(c.backlink_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(domainFromUrl(c.backlink_url) || 'link')}</a>` : '<span class="muted">-</span>'}</td>
+        <td><span class="status-pill ${c.status === 'approved' ? 'status-approved' : c.status === 'rejected' ? 'status-rejected' : 'status-pending'}">${escapeHtml(c.status || 'pending')}</span></td>
+        <td>
+          <div class="table-actions">
+            ${c.status !== 'approved' ? `<button class="btn-xs btn-xs-primary" data-claim-approve="${escapeHtml(c.id)}">Approve</button>` : ''}
+            ${c.status !== 'rejected' ? `<button class="btn-xs btn-xs-ghost" data-claim-reject="${escapeHtml(c.id)}">Reject</button>` : ''}
+          </div>
+        </td>
+      </tr>
+    `).join('');
+    qsa('[data-claim-approve]', tbody).forEach(btn => btn.addEventListener('click', () => claimAction(btn.dataset.claimApprove, 'approve')));
+    qsa('[data-claim-reject]', tbody).forEach(btn => btn.addEventListener('click', () => claimAction(btn.dataset.claimReject, 'reject')));
+  }
+
+  async function claimAction(id, action) {
+    try {
+      const data = await api(`/api/admin/claims/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: {} });
+      showToast(data.message || `Claim ${action}d.`, 'success');
+      await Promise.all([loadClaims(), loadTools()]);
+    } catch (err) {
+      fail(`Claim ${action} failed`, err);
+      showToast(`Claim ${action} failed: ` + (err.message || 'Unknown error'), 'error');
+    }
+  }
+
+  function renderAdminPrompts() {
+    const wrap = $('adminPromptList');
+    const count = $('adminPromptCount');
+    if (count) count.textContent = String(state.prompts.length);
+    if (!wrap) return;
+    if (!state.prompts.length) {
+      wrap.innerHTML = '<p class="muted small admin-empty-note">No prompts yet. Add one above.</p>';
+      return;
+    }
+    wrap.innerHTML = state.prompts.map(p => `
+      <article class="admin-stack-item">
+        <div class="admin-stack-main">
+          <strong>${escapeHtml(p.title)}</strong>
+          <div class="admin-stack-chain">${escapeHtml(p.category || 'General')} · ${escapeHtml(p.role_tag || 'all')} · ${Number(p.copies || 0)} copies</div>
+        </div>
+        <button class="btn-xs btn-xs-danger" data-delete-prompt="${escapeHtml(p.id)}">Delete</button>
+      </article>
+    `).join('');
+    qsa('[data-delete-prompt]', wrap).forEach(btn => btn.addEventListener('click', () => deletePromptAdmin(btn.dataset.deletePrompt)));
+  }
+
+  async function addPrompt(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const feedback = $('addPromptFeedback');
+    const payload = {
+      title: form.title.value.trim(),
+      category: form.category.value.trim() || 'General',
+      role_tag: form.role_tag.value,
+      prompt_text: form.prompt_text.value.trim()
+    };
+    if (!payload.title || !payload.prompt_text) { setFeedback(feedback, 'Title and prompt text are required.', 'error'); return; }
+    const btn = $('addPromptBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Adding...'; }
+    try {
+      await api('/api/admin/prompts', { method: 'POST', body: payload });
+      form.reset();
+      setFeedback(feedback, 'Prompt added.', 'success');
+      showToast('Prompt added.', 'success');
+      await loadPromptsAdmin();
+    } catch (err) {
+      setFeedback(feedback, err.message || 'Could not add prompt.', 'error');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Add prompt'; }
+    }
+  }
+
+  async function deletePromptAdmin(id) {
+    if (!confirm('Delete this prompt?')) return;
+    try {
+      await api(`/api/admin/prompts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      showToast('Prompt deleted.', 'success');
+      await loadPromptsAdmin();
+    } catch (err) {
+      fail('Delete prompt failed', err);
+    }
+  }
+
+  function renderInquiries() {
+    const tbody = $('inquiriesTableBody');
+    const count = $('adminInquiryCount');
+    if (count) count.textContent = String(state.inquiries.length);
+    if (!tbody) return;
+    if (!state.inquiries.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-row">No sponsor inquiries yet.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = state.inquiries.slice(0, 100).map(x => `
+      <tr>
+        <td class="table-strong">${escapeHtml(x.tool_name || '')}</td>
+        <td>${x.website_url ? `<a class="inline-link" href="${escapeHtml(x.website_url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(domainFromUrl(x.website_url) || 'link')}</a>` : '<span class="muted">-</span>'}</td>
+        <td>${escapeHtml(x.contact_email || '')}</td>
+        <td><div class="table-clamp" title="${escapeHtml(x.message || '')}">${escapeHtml(x.message || '')}</div></td>
+        <td class="table-nowrap">${fmtDate(x.created_at)}</td>
+        <td><button class="btn-xs btn-xs-danger" data-delete-inquiry="${escapeHtml(x.id)}">Delete</button></td>
+      </tr>
+    `).join('');
+    qsa('[data-delete-inquiry]', tbody).forEach(btn => btn.addEventListener('click', () => deleteInquiry(btn.dataset.deleteInquiry)));
+  }
+
+  async function deleteInquiry(id) {
+    if (!confirm('Delete this inquiry?')) return;
+    try {
+      await api(`/api/admin/inquiries/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      showToast('Inquiry deleted.', 'success');
+      await loadInquiries();
+    } catch (err) {
+      fail('Delete inquiry failed', err);
+    }
+  }
+
   async function runDiscoveryNow() {
     const btn = $('runDiscoverBtn');
     const log = $('radarLog');
@@ -582,7 +746,11 @@
       no_login: form.no_login ? form.no_login.checked : true,
       no_watermark: form.no_watermark ? form.no_watermark.checked : true,
       open_source: form.open_source ? form.open_source.checked : false,
-      is_my_tool: !!(form.is_my_tool && form.is_my_tool.checked)
+      is_my_tool: !!(form.is_my_tool && form.is_my_tool.checked),
+      free_limit: form.free_limit ? form.free_limit.value.trim() : '',
+      maker_changelog: form.maker_changelog ? form.maker_changelog.value.trim() : '',
+      is_promoted: !!(form.is_promoted && form.is_promoted.checked),
+      is_verified_maker: !!(form.is_verified_maker && form.is_verified_maker.checked)
     };
     if (!payload.name || !payload.url) { setFeedback(feedback, 'Name and URL are required.', 'error'); return; }
     const btn = $('addToolBtn');
@@ -780,7 +948,11 @@
       no_login: get('no_login') ? get('no_login').checked : true,
       no_watermark: get('no_watermark') ? get('no_watermark').checked : true,
       open_source: get('open_source') ? get('open_source').checked : false,
-      is_my_tool: get('is_my_tool') ? get('is_my_tool').checked : false
+      is_my_tool: get('is_my_tool') ? get('is_my_tool').checked : false,
+      free_limit: get('free_limit') ? get('free_limit').value.trim() : '',
+      maker_changelog: get('maker_changelog') ? get('maker_changelog').value.trim() : '',
+      is_promoted: get('is_promoted') ? get('is_promoted').checked : false,
+      is_verified_maker: get('is_verified_maker') ? get('is_verified_maker').checked : false
     };
   }
 
@@ -977,6 +1149,8 @@
       finally { $('refreshAdminBtn').disabled = false; }
     });
     $('addToolForm').addEventListener('submit', addTool);
+    const addPromptForm = $('addPromptForm');
+    if (addPromptForm) addPromptForm.addEventListener('submit', addPrompt);
     const addStackForm = $('addStackForm');
     if (addStackForm) addStackForm.addEventListener('submit', addStack);
     $('autoFetchLogoBtn').addEventListener('click', autoFetchLogoForAdd);

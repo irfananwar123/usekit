@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <title>UseKit Start — Fast Browser Start Page</title>
+  <meta name="description" content="An ultra-fast, distraction-free start page: search UseKit tools, launch your pinned tools, focus with a 25-minute timer, and see today's rising tool." />
+  <meta name="theme-color" content="#EEF4FF" />
+  <meta name="robots" content="noindex,follow" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/style.css" />
+  <script src="/js/config.js"></script>
+</head>
+<body class="start-body">
+  <div class="page-bg" aria-hidden="true">
+    <div class="page-glow page-glow-a"></div>
+    <div class="page-glow page-glow-b"></div>
+    <div class="page-grid"></div>
+  </div>
+
+  <main class="start-main">
+    <div class="container start-container">
+      <a class="start-brand" href="/" aria-label="UseKit home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
+            <rect x="2.5" y="2.5" width="19" height="19" rx="6" fill="#0B0F19"/>
+            <path d="M7.5 8.2v4.4a4.5 4.5 0 0 0 9 0V8.2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="16.6" cy="7.4" r="1.4" fill="#2563EB"/>
+          </svg>
+        </span>
+        <span class="start-brand-name">UseKit <span class="start-brand-tag">Start</span></span>
+      </a>
+
+      <div class="start-search-wrap">
+        <input id="startSearchInput" class="start-search-input" type="search" placeholder="Search UseKit tools…  (Shift+Enter searches Google)"
+          autocomplete="off" spellcheck="false" aria-label="Search UseKit tools" aria-controls="startSearchResults" autofocus />
+        <div class="start-search-results" id="startSearchResults" role="listbox" aria-label="Tool results" hidden></div>
+      </div>
+
+      <div class="start-layout">
+        <section class="start-card start-pins" aria-labelledby="startPinsTitle">
+          <div class="start-card-head">
+            <h2 id="startPinsTitle">Pinned tools</h2>
+            <a href="/" class="start-card-link">Open directory →</a>
+          </div>
+          <div class="start-pin-dock" id="startPinDock">
+            <p class="muted small">Loading your pins…</p>
+          </div>
+        </section>
+
+        <aside class="start-side">
+          <section class="start-card start-timer" aria-labelledby="startTimerTitle">
+            <div class="start-card-head">
+              <h2 id="startTimerTitle">Focus timer</h2>
+              <button class="start-mini-btn" id="startTimerReset" type="button">Reset</button>
+            </div>
+            <div class="start-timer-display" id="startTimerTime">25:00</div>
+            <button class="btn btn-dark btn-small btn-block" id="startTimerToggle" type="button">Start focus</button>
+          </section>
+
+          <section class="start-card start-rising" aria-labelledby="startRisingTitle">
+            <div class="start-card-head">
+              <h2 id="startRisingTitle">Today's #1 rising</h2>
+              <span class="meta-chip"><span class="meta-dot"></span>Live</span>
+            </div>
+            <div class="start-rising-tool" id="startRisingTool"><span class="muted small">Loading…</span></div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+      var API = String(window.USEKIT_API_BASE || '').replace(/\/+$/, '');
+      function apiUrl(p) { return API ? API + p : p; }
+      var allTools = [];
+      var pins = [];
+      var PINS_KEY = 'usekit_guest_pins';
+
+      function esc(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+      function domain(url) { try { return new URL(url).hostname.replace(/^www\./, ''); } catch (e) { return ''; } }
+      function iconFor(tool) {
+        var d = domain(tool.url);
+        var letter = esc((tool.name || '?').charAt(0).toUpperCase());
+        if (!d) return '<span class="start-tile-fallback">' + letter + '</span>';
+        return '<img src="https://www.google.com/s2/favicons?domain=' + encodeURIComponent(d) + '&sz=64" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'grid\';"><span class="start-tile-fallback" style="display:none">' + letter + '</span>';
+      }
+
+      function loadTools() {
+        return fetch(apiUrl('/api/tools'), { credentials: 'omit' })
+          .then(function (r) { return r.json(); })
+          .then(function (data) { allTools = (data && data.tools) || []; })
+          .catch(function () { allTools = []; });
+      }
+
+      function loadPins() {
+        var server = fetch(apiUrl('/api/pins'), { credentials: 'include' })
+          .then(function (r) { if (!r.ok) throw new Error('no auth'); return r.json(); })
+          .then(function (data) { return (data && data.pins) || []; })
+          .catch(function () { return null; });
+        return server.then(function (serverPins) {
+          if (serverPins) { pins = serverPins; return; }
+          try { pins = JSON.parse(localStorage.getItem(PINS_KEY) || '[]'); } catch (e) { pins = []; }
+        });
+      }
+
+      function renderPins() {
+        var dock = document.getElementById('startPinDock');
+        if (!dock) return;
+        var pinned = pins.map(function (id) { return allTools.find(function (t) { return t.id === id; }); }).filter(Boolean).slice(0, 16);
+        if (!pinned.length) {
+          dock.innerHTML = '<p class="muted small">No pinned tools yet. Pin tools on the <a href="/" class="inline-link">UseKit directory</a> and they appear here.</p>';
+          return;
+        }
+        dock.innerHTML = pinned.map(function (t) {
+          return '<a class="start-pin-tile" href="' + esc(t.url) + '" target="_blank" rel="noopener noreferrer" title="' + esc(t.name) + '">' +
+            '<span class="start-tile-icon">' + iconFor(t) + '</span>' +
+            '<span class="start-tile-name">' + esc(t.name) + '</span></a>';
+        }).join('');
+      }
+
+      function renderRising() {
+        var wrap = document.getElementById('startRisingTool');
+        if (!wrap) return;
+        var sorted = allTools.slice().sort(function (a, b) {
+          return ((b.upvotes || 0) * 10 + (b.clicks || 0)) - ((a.upvotes || 0) * 10 + (a.clicks || 0));
+        });
+        var top = sorted[0];
+        if (!top) { wrap.innerHTML = '<span class="muted small">No tools yet.</span>'; return; }
+        wrap.innerHTML = '<div class="start-rising-main">' +
+          '<span class="start-tile-icon">' + iconFor(top) + '</span>' +
+          '<div><strong>' + esc(top.name) + '</strong><div class="muted small">' + esc(top.category || 'Tool') + ' · ▲ ' + Number(top.upvotes || 0) + '</div></div></div>' +
+          '<a class="btn btn-dark btn-small" href="' + esc(top.url) + '" target="_blank" rel="noopener noreferrer">Launch ↗</a>';
+      }
+
+      // Search with keyboard support
+      var input = document.getElementById('startSearchInput');
+      var results = document.getElementById('startSearchResults');
+      var matches = [];
+      function renderSearch() {
+        var q = String(input.value || '').trim().toLowerCase();
+        if (!q) { results.hidden = true; matches = []; return; }
+        matches = allTools.filter(function (t) {
+          return [t.name, t.category, (t.tags || []).join(' '), t.description].join(' ').toLowerCase().indexOf(q) >= 0;
+        }).slice(0, 8);
+        results.hidden = false;
+        results.innerHTML = matches.length
+          ? matches.map(function (t) {
+              return '<a class="start-result" href="' + esc(t.url) + '" target="_blank" rel="noopener noreferrer">' +
+                '<span class="start-result-name">' + esc(t.name) + '</span>' +
+                '<span class="start-result-cat">' + esc(t.category || '') + '</span>' +
+                '<span class="start-result-arrow">↗</span></a>';
+            }).join('')
+          : '<div class="start-result-empty">No tool matches. Press <kbd>Shift</kbd>+<kbd>Enter</kbd> to search Google.</div>';
+      }
+      function googleSearch() {
+        var q = String(input.value || '').trim();
+        if (!q) return;
+        window.open('https://www.google.com/search?q=' + encodeURIComponent(q), '_blank', 'noopener');
+      }
+      if (input) {
+        input.addEventListener('input', renderSearch);
+        input.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (e.shiftKey) { googleSearch(); return; }
+            if (matches[0]) window.open(matches[0].url, '_blank', 'noopener');
+            else googleSearch();
+          } else if (e.key === 'Escape') {
+            input.value = '';
+            renderSearch();
+          }
+        });
+      }
+
+      // Focus timer
+      var remaining = 25 * 60;
+      var timer = null;
+      var display = document.getElementById('startTimerTime');
+      var toggle = document.getElementById('startTimerToggle');
+      function label() {
+        var m = Math.floor(remaining / 60);
+        var s = remaining % 60;
+        return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+      }
+      function paint() {
+        if (display) display.textContent = label();
+        if (toggle) toggle.textContent = timer ? 'Pause' : 'Start focus';
+      }
+      function tick() {
+        remaining -= 1;
+        if (remaining <= 0) {
+          clearInterval(timer);
+          timer = null;
+          remaining = 25 * 60;
+          paint();
+          document.title = 'Focus complete! — UseKit Start';
+          return;
+        }
+        paint();
+        document.title = label() + ' · Focus — UseKit Start';
+      }
+      if (toggle) toggle.addEventListener('click', function () {
+        if (timer) { clearInterval(timer); timer = null; document.title = 'UseKit Start — Fast Browser Start Page'; }
+        else { timer = setInterval(tick, 1000); }
+        paint();
+      });
+      var reset = document.getElementById('startTimerReset');
+      if (reset) reset.addEventListener('click', function () {
+        if (timer) { clearInterval(timer); timer = null; }
+        remaining = 25 * 60;
+        paint();
+        document.title = 'UseKit Start — Fast Browser Start Page';
+      });
+
+      Promise.all([loadTools(), loadPins()]).then(function () {
+        renderPins();
+        renderRising();
+      });
+    })();
+  </script>
+</body>
+</html>

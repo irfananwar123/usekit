@@ -53,6 +53,7 @@
         <a href="#top-apps" class="nav-link" data-scroll="top-apps">Top Apps</a>
         <a href="#directory" class="nav-link active" data-scroll="directory">Directory</a>
         <a href="/my-tools" class="nav-link" id="navMyTools">My Tools</a>
+        <a href="#prompts" class="nav-link" data-scroll="prompts">Prompts</a>
         <a href="#stacks" class="nav-link" data-scroll="stacks">Stacks</a>
         <a href="#submit" class="nav-link" data-scroll="submit">Submit Tool</a>
         <a href="#faq" class="nav-link" data-scroll="faq">FAQ</a>
@@ -311,6 +312,28 @@
           </div>
         </div>
 
+        <div class="role-modes" id="roleModes" role="group" aria-label="Role mode">
+          <span class="role-modes-label">I am a</span>
+          <button class="role-mode active" data-role-mode="all" type="button" aria-pressed="true">All</button>
+          <button class="role-mode" data-role-mode="student" type="button" aria-pressed="false">🎓 Student</button>
+          <button class="role-mode" data-role-mode="developer" type="button" aria-pressed="false">💻 Developer</button>
+          <button class="role-mode" data-role-mode="creator" type="button" aria-pressed="false">🎬 Creator</button>
+          <button class="role-mode" data-role-mode="freelancer" type="button" aria-pressed="false">💼 Freelancer</button>
+        </div>
+
+        <div class="drop-router" id="lum-drop-router">
+          <div class="drop-router-zone" id="dropRouterZone" tabindex="0" role="button" aria-label="Drop a file or paste a URL to find the right tool">
+            <span class="drop-router-icon" aria-hidden="true">⇪</span>
+            <div class="drop-router-copy">
+              <strong>Drop any file or paste a URL to find the right tool</strong>
+              <span>PDF, image, video, audio, JSON/CSV/TXT, DOCX or a link - matched instantly, nothing uploaded.</span>
+            </div>
+            <input type="file" id="dropRouterFile" class="sr-only" aria-hidden="true" tabindex="-1" />
+          </div>
+          <input class="input drop-router-url" id="dropRouterUrl" type="text" placeholder="...or paste a tool URL (youtube.com, github.com, figma.com...)" autocomplete="off" spellcheck="false" />
+          <div class="drop-router-results" id="dropRouterResults" hidden></div>
+        </div>
+
         <div class="directory-toolbar">
           <div class="search-wrap">
             <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.6"/><path d="M20 20l-3.5-3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
@@ -507,6 +530,27 @@
       </div>
     </section>
 
+    <!-- PROMPTS & CHEAT-SHEETS -->
+    <section class="section prompts-section" id="prompts">
+      <div class="container">
+        <div class="section-head section-head-row">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Prompt library</p>
+            <h2 class="section-title">AI Prompts &amp; <span class="accent-word">Cheat-Sheets</span></h2>
+            <p class="section-sub">Copy-ready prompts for studying, coding, writing and work - one click to copy.</p>
+          </div>
+          <div class="directory-head-meta">
+            <span class="meta-chip"><span class="meta-dot"></span><span id="promptsCount">0</span> prompts</span>
+          </div>
+        </div>
+        <div class="prompts-toolbar">
+          <input class="input" id="promptSearch" type="search" placeholder="Search prompts..." autocomplete="off" spellcheck="false" />
+          <div class="prompts-filters" id="promptFilters"></div>
+        </div>
+        <div class="prompts-grid" id="promptsGrid"></div>
+      </div>
+    </section>
+
     <!-- PROCESS -->
     <section class="section process-section" aria-label="How UseKit works">
       <div class="container">
@@ -687,6 +731,9 @@
         <div class="footer-link-group">
           <h4>Product</h4>
           <a href="#faq" data-scroll="faq">FAQ</a>
+          <a href="/start">Start Page</a>
+          <a href="/trending">Trending</a>
+          <a href="/advertise">Advertise</a>
           <a href="/sitemap.xml">Sitemap</a>
           <a href="/admin" id="footerAdminLink" style="display:none;">Admin</a>
         </div>
@@ -695,6 +742,7 @@
           <button class="footer-link-btn" id="footerSignIn">Log in</button>
           <button class="footer-link-btn" id="footerJoin">Create account</button>
           <button class="footer-link-btn" id="footerMyTools">My Tools</button>
+          <button class="footer-link-btn" id="footerBookmarklet">Browser Bookmarklet</button>
         </div>
       </div>
     </div>
@@ -956,6 +1004,26 @@
         </section>
       </div>
     </aside>
+  </div>
+
+  <!-- BROWSER BOOKMARKLET -->
+  <div class="modal-overlay" id="bookmarkletModal" aria-hidden="true">
+    <div class="modal bookmarklet-modal" role="dialog" aria-modal="true" aria-labelledby="bookmarkletTitle">
+      <button class="modal-close" id="bookmarkletClose" aria-label="Close bookmarklet">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+      <div class="bookmarklet-body">
+        <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>1-click capture</p>
+        <h2 class="auth-title" id="bookmarkletTitle">Save to UseKit ★</h2>
+        <p class="auth-sub">Drag this button to your bookmarks bar. On any website, click it to send that page straight into UseKit's Submit Tool form.</p>
+        <a class="bookmarklet-link" id="bookmarkletLink" href="javascript:void(0)" draggable="true">★ Save to UseKit</a>
+        <p class="muted small">On mobile, copy the code below and paste it as a bookmark URL instead.</p>
+        <pre class="embed-snippet" id="bookmarkletCode"></pre>
+        <div class="embed-actions">
+          <button class="btn btn-dark btn-small" id="copyBookmarkletBtn" type="button">Copy bookmarklet code</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- SMART ROLE & GOAL STACK BUILDER -->
