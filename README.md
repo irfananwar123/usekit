@@ -134,6 +134,24 @@ This project supports a split deployment:
 2. Upload the contents of `public/` to InfinityFree (File Manager / htdocs). Ensure `js/config.js` is uploaded.
 3. Open `https://usekit.site.je` and verify API calls go to your Render URL.
 
+### Always-on tools cache (never blank)
+
+The storefront is designed to show tools even if Render or InfinityFree is temporarily out of sync or offline:
+
+- **Instant paint:** tools are rendered immediately from `localStorage` (`usekit_tools_cache_v2`) when available.
+- **Auto update:** fresh `/api/tools` data replaces the old cache in the background; removed tools disappear automatically.
+- **Bundled fallback:** `public/js/tools-snapshot.js` contains the latest committed catalog, so even a first-time visitor can see tools if the API is down or `config.js` fails to load.
+- **Auto retry:** failed syncs retry in the background, when the browser comes back online, and when the tab becomes visible again.
+- **Live status UI:** the directory header shows Live / Syncing / Cached / Built-in status with a manual refresh button and a retry banner.
+
+Refresh the bundled snapshot manually with:
+
+```bash
+npm run snapshot
+```
+
+The GitHub deploy workflow also refreshes it best-effort before uploading to InfinityFree, and force-uploads the critical JS files to avoid zero-byte FTP uploads.
+
 ### Cross-site auth cookie limitation (important)
 
 The frontend and backend are on different sites, so login uses a cross-site cookie (`SameSite=None; Secure; HttpOnly`). Some browsers/privacy modes block third-party cookies, which can prevent session persistence after refresh. This is a browser restriction, not a code bug. If you need universal login persistence, serve frontend and API from the same site/domain.

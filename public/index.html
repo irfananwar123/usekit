@@ -294,10 +294,27 @@
             <p class="section-sub">Search, filter, and launch. Everything you need, nothing you don't.</p>
           </div>
           <div class="directory-head-meta">
+            <button class="sync-pill" id="syncPill" type="button" data-state="loading" title="Catalog status — click to refresh" aria-live="polite" aria-busy="true">
+              <span class="sync-dot" aria-hidden="true"></span>
+              <span class="sync-copy">
+                <span class="sync-label" id="syncLabel">Loading tools…</span>
+                <span class="sync-sub" id="syncSub">Connecting</span>
+              </span>
+              <svg class="sync-refresh" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
             <span class="meta-chip"><span class="meta-dot"></span><span id="resultsCount">0</span> tools</span>
             <button class="btn btn-dark btn-small" id="openStackWizardBtn" type="button">Build My Stack</button>
             <a class="btn btn-soft btn-small directory-my-tools-btn" href="#my-tools" data-scroll="my-tools">My Tools</a>
           </div>
+        </div>
+
+        <div class="cache-banner" id="cacheBanner" data-state="cached" hidden role="status" aria-live="polite">
+          <div class="cache-banner-icon" aria-hidden="true">⚡</div>
+          <div class="cache-banner-copy">
+            <strong id="cacheBannerTitle">Showing saved tools</strong>
+            <span id="cacheBannerText">Live sync is unavailable. Your saved catalog stays available automatically.</span>
+          </div>
+          <button class="btn btn-soft btn-small cache-retry-btn" id="cacheRetryBtn" type="button">Retry sync</button>
         </div>
 
         <div class="goal-bar" id="goalBar" aria-label="What do you need to do today?">
@@ -1113,6 +1130,7 @@
     </button>
   </nav>
 
+  <script src="/js/tools-snapshot.js"></script>
   <script src="/js/reviews.js"></script>
   <script src="/js/app.js"></script>
 </body>

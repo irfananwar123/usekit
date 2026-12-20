@@ -7382,3 +7382,134 @@ svg { flex-shrink: 0; }
   .official-tool-card { flex-basis: 86vw; max-width: 86vw; }
   .goal-pill { flex: 1 1 auto; justify-content: center; }
 }
+
+/* ----------------------------- Resilient catalog sync UI ----------------------------- */
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(135deg, #FFFFFF 0%, #F7FAFF 100%);
+  border: 1px solid var(--card-border);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+  color: var(--ink-muted);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+.sync-pill:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent-border);
+  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.12);
+}
+.sync-pill:active { transform: translateY(0); }
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 4px rgba(5, 150, 105, 0.12);
+  flex-shrink: 0;
+}
+.sync-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.12;
+  text-align: left;
+}
+.sync-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+  letter-spacing: -0.01em;
+}
+.sync-sub {
+  font-size: 0.65rem;
+  color: var(--ink-faint);
+  font-weight: 500;
+}
+.sync-refresh {
+  color: var(--ink-faint);
+  transition: transform 0.25s ease, color 0.2s ease;
+}
+.sync-pill:hover .sync-refresh { color: var(--accent); }
+.sync-pill.is-spinning .sync-refresh { animation: syncSpin 0.8s linear infinite; color: var(--accent); }
+.sync-pill[data-state="live"] .sync-dot,
+.sync-pill[data-state="syncing"] .sync-dot,
+.sync-pill[data-state="loading"] .sync-dot { animation: syncPulse 2s ease-in-out infinite; }
+.sync-pill[data-state="cached"] .sync-dot { background: #F59E0B; box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.14); }
+.sync-pill[data-state="snapshot"] .sync-dot { background: #7C3AED; box-shadow: 0 0 0 4px rgba(124, 58, 237, 0.13); }
+.sync-pill[data-state="offline"] .sync-dot { background: var(--danger); box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.12); }
+.sync-pill[data-state="syncing"] .sync-dot,
+.sync-pill[data-state="loading"] .sync-dot { background: var(--accent); box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12); }
+@keyframes syncSpin { to { transform: rotate(360deg); } }
+@keyframes syncPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.72); opacity: 0.55; }
+}
+
+.cache-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #FFFDF5 0%, #FFF7E6 100%);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  box-shadow: 0 8px 24px rgba(245, 158, 11, 0.08);
+}
+.cache-banner[hidden] { display: none; }
+.cache-banner[data-state="snapshot"] {
+  background: linear-gradient(135deg, #F8FAFF 0%, #EEF4FF 100%);
+  border-color: var(--accent-border);
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.08);
+}
+.cache-banner[data-state="offline"] {
+  background: linear-gradient(135deg, #FFF8F8 0%, #FEF2F2 100%);
+  border-color: rgba(220, 38, 38, 0.24);
+  box-shadow: 0 8px 24px rgba(220, 38, 38, 0.08);
+}
+.cache-banner-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #FFFFFF;
+  color: var(--warn);
+  box-shadow: var(--shadow-sm);
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+.cache-banner[data-state="snapshot"] .cache-banner-icon { color: var(--accent); }
+.cache-banner[data-state="offline"] .cache-banner-icon { color: var(--danger); }
+.cache-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+.cache-banner-copy strong {
+  font-family: var(--font-display);
+  font-size: 0.88rem;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.cache-banner-copy span { font-size: 0.78rem; color: var(--ink-subtle); }
+.cache-retry-btn { flex-shrink: 0; }
+
+@media (max-width: 720px) {
+  .sync-pill { height: 34px; padding: 0 10px; }
+  .sync-sub { display: none; }
+  .cache-banner { flex-wrap: wrap; align-items: flex-start; }
+  .cache-retry-btn { width: 100%; justify-content: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sync-pill,
+  .sync-dot,
+  .sync-refresh { animation: none !important; transition: none !important; }
+}

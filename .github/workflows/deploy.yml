@@ -20,6 +20,12 @@ jobs:
       - name: Install lftp
         run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
 
+      # Best effort: refresh the bundled fallback snapshot from the live API.
+      # If Render is asleep/down, the committed snapshot stays untouched.
+      - name: Refresh bundled tools snapshot
+        continue-on-error: true
+        run: node scripts/update-tools-snapshot.js
+
       - name: FTP Deploy to InfinityFree
         env:
           FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
@@ -36,7 +42,11 @@ jobs:
             set net:reconnect-interval-max 30;
             set mirror:parallel-transfer-count 1;
             set dns:cache-enable true;
-            mirror -R --parallel=1 --no-perms --verbose ./public/ $FTP_SERVER_DIR;
+            mirror -R --parallel=1 --no-perms --verbose --ignore-time ./public/ $FTP_SERVER_DIR;
+            put -O ${FTP_SERVER_DIR%/}/js ./public/js/config.js;
+            put -O ${FTP_SERVER_DIR%/}/js ./public/js/tools-snapshot.js;
+            put -O ${FTP_SERVER_DIR%/}/js ./public/js/reviews.js;
+            put -O ${FTP_SERVER_DIR%/}/js ./public/js/app.js;
             bye"
 
       - name: Verify deployment

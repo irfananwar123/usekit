@@ -73,12 +73,12 @@ function contentHash(files) {
   }
   return h.digest('hex').slice(0, 10);
 }
-const ASSET_VERSION = contentHash(['css/style.css', 'js/app.js', 'js/admin.js', 'js/reviews.js', 'js/config.js']);
+const ASSET_VERSION = contentHash(['css/style.css', 'js/app.js', 'js/admin.js', 'js/reviews.js', 'js/config.js', 'js/tools-snapshot.js']);
 
 function versionAssets(html) {
   return String(html || '')
     .replace(/(\/css\/style\.css)(?!\?)/g, `$1?v=${ASSET_VERSION}`)
-    .replace(/(\/js\/(?:app|admin|reviews|config)\.js)(?!\?)/g, `$1?v=${ASSET_VERSION}`);
+    .replace(/(\/js\/(?:app|admin|reviews|config|tools-snapshot)\.js)(?!\?)/g, `$1?v=${ASSET_VERSION}`);
 }
 
 function readPublicHtml(file) {

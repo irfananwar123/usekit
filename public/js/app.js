@@ -48,7 +48,11 @@
     prompts: [],
     promptSearch: '',
     promptCategory: '',
-    dropTerms: []
+    dropTerms: [],
+    toolsMeta: { source: '', savedAt: 0, syncing: false, error: '' },
+    toolsSyncPromise: null,
+    toolsRetryTimer: null,
+    toolsRetryCount: 0
   };
 
   const INITIAL_VISIBLE = 12;
@@ -60,6 +64,14 @@
   const SCRATCH_KEY = 'usekit_scratchpad';
   const ROLE_KEY = 'usekit_role_mode';
   const POMODORO_SECONDS = 25 * 60;
+
+  // Resilient catalog cache: shows tools instantly, refreshes in background,
+  // and falls back to the bundled static snapshot when the API is unreachable.
+  const TOOLS_CACHE_KEY = 'usekit_tools_cache_v2';
+  const TOOLS_CACHE_SCHEMA = 2;
+  const TOOLS_FETCH_TIMEOUT = 30000;
+  const TOOLS_REFRESH_AFTER = 5 * 60 * 1000;
+  const TOOLS_RETRY_DELAYS = [10000, 30000, 60000, 120000];
 
   const ROLE_TERMS = {
     student: ['student', 'study', 'notes', 'essay', 'flashcard', 'pdf', 'writing', 'homework'],
@@ -430,19 +442,32 @@
   }
 
   function api(path, options = {}) {
-    const opts = { headers: { 'Content-Type': 'application/json' }, credentials: 'include', ...options };
+    const { timeout = 0, ...rest } = options;
+    const opts = { headers: { 'Content-Type': 'application/json' }, credentials: 'include', ...rest };
     const isPlainObject = opts.body && typeof opts.body === 'object' && !(opts.body instanceof FormData) && !(opts.body instanceof Blob) && !(opts.body instanceof URLSearchParams);
     if (isPlainObject && typeof opts.body !== 'string') opts.body = JSON.stringify(opts.body);
-    return fetch(apiUrl(path), opts).then(async (res) => {
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const err = new Error(data.error || 'Request failed');
-        err.status = res.status;
-        err.data = data;
+    let timer = null;
+    if (timeout > 0 && typeof AbortController !== 'undefined' && !opts.signal) {
+      const controller = new AbortController();
+      opts.signal = controller.signal;
+      timer = setTimeout(() => controller.abort(), timeout);
+    }
+    return fetch(apiUrl(path), opts)
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const err = new Error(data.error || 'Request failed');
+          err.status = res.status;
+          err.data = data;
+          throw err;
+        }
+        return data;
+      })
+      .catch((err) => {
+        if (err && err.name === 'AbortError') throw new Error('Request timed out');
         throw err;
-      }
-      return data;
-    });
+      })
+      .finally(() => { if (timer) clearTimeout(timer); });
   }
 
   function setFeedback(el, msg, type = '') {
@@ -1239,17 +1264,299 @@
     });
   }
 
-  // ----------------------------- Data loading -----------------------------
-  async function loadTools() {
+  // ----------------------------- Data loading + resilient catalog cache -----------------------------
+  // The storefront must never be blank: saved tools render instantly, fresh tools
+  // replace them in the background, and a bundled snapshot covers first visits.
+  function pruneOldToolCaches() {
     try {
-      const data = await api('/api/tools', { method: 'GET', headers: {}, credentials: 'omit' });
-      state.tools = (data.tools || []).map(normalizeTool);
-    } catch (err) {
-      console.error('Failed to load tools:', err);
-      throw err;
+      const stale = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key && /^usekit_tools_cache(?:_v\d+)?$/i.test(key) && key !== TOOLS_CACHE_KEY) stale.push(key);
+      }
+      stale.forEach(key => { try { localStorage.removeItem(key); } catch { /* ignore */ } });
+    } catch { /* ignore */ }
+  }
+
+  function cacheTimeAgo(ts) {
+    const time = Number(ts) || 0;
+    if (!time) return 'recently';
+    const diff = Math.max(0, Date.now() - time);
+    if (diff < 45000) return 'just now';
+    const mins = Math.round(diff / 60000);
+    if (mins < 60) return `${mins}m ago`;
+    const hours = Math.round(mins / 60);
+    if (hours < 24) return `${hours}h ago`;
+    const days = Math.round(hours / 24);
+    return `${days}d ago`;
+  }
+
+  function getSnapshotPayload() {
+    const snap = window.USEKIT_TOOLS_SNAPSHOT;
+    if (!snap || !Array.isArray(snap.tools) || !snap.tools.length) return null;
+    return {
+      tools: snap.tools,
+      savedAt: Date.parse(snap.generatedAt || '') || 0,
+      source: 'snapshot'
+    };
+  }
+
+  function readToolsCache() {
+    try {
+      const raw = localStorage.getItem(TOOLS_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || parsed.schema !== TOOLS_CACHE_SCHEMA || !Array.isArray(parsed.tools) || !parsed.tools.length) {
+        try { localStorage.removeItem(TOOLS_CACHE_KEY); } catch { /* ignore */ }
+        return null;
+      }
+      return { tools: parsed.tools, savedAt: Number(parsed.savedAt) || 0, source: 'cache' };
+    } catch {
+      try { localStorage.removeItem(TOOLS_CACHE_KEY); } catch { /* ignore */ }
+      return null;
     }
+  }
+
+  function writeToolsCache(tools, source = 'live', timestamp = 0) {
+    if (!Array.isArray(tools) || !tools.length) return false;
+    const payload = {
+      schema: TOOLS_CACHE_SCHEMA,
+      savedAt: Number(timestamp) || Date.now(),
+      source,
+      count: tools.length,
+      tools
+    };
+    try {
+      localStorage.setItem(TOOLS_CACHE_KEY, JSON.stringify(payload));
+      return true;
+    } catch {
+      pruneOldToolCaches();
+      try {
+        localStorage.setItem(TOOLS_CACHE_KEY, JSON.stringify(payload));
+        return true;
+      } catch { return false; }
+    }
+  }
+
+  function catalogSignature(tools) {
+    return (tools || [])
+      .map(t => `${t.id}~${t.name || ''}~${t.url || ''}~${t.category || ''}~${t.status || ''}`)
+      .sort()
+      .join('|');
+  }
+
+  function applyToolsDataset(rawTools, meta = {}, opts = {}) {
+    const normalized = (rawTools || []).map(t => {
+      try { return normalizeTool(t); } catch { return null; }
+    }).filter(t => t && t.id && t.name);
+    if (!normalized.length) return false;
+    const changed = state.tools.length > 0 && catalogSignature(state.tools) !== catalogSignature(normalized);
+    state.tools = normalized;
+    state.toolsMeta.source = meta.source || state.toolsMeta.source;
+    state.toolsMeta.savedAt = Number(meta.savedAt) || state.toolsMeta.savedAt || Date.now();
+    state.toolsMeta.error = '';
+    state.toolsMeta.syncing = false;
     applyFilters();
     renderAll();
+    updateSyncUI();
+    if (changed && opts.notify) showToast(`Catalog updated — ${normalized.length} tools synced.`, 'success');
+    return true;
+  }
+
+  function hydrateToolsFromCache() {
+    pruneOldToolCaches();
+    const cached = readToolsCache();
+    if (cached && applyToolsDataset(cached.tools, { source: 'cache', savedAt: cached.savedAt })) return true;
+    const snap = getSnapshotPayload();
+    if (snap) {
+      const savedAt = snap.savedAt || Date.now();
+      writeToolsCache(snap.tools, 'snapshot', savedAt);
+      if (applyToolsDataset(snap.tools, { source: 'snapshot', savedAt })) return true;
+    }
+    return false;
+  }
+
+  function updateSyncUI() {
+    const meta = state.toolsMeta || {};
+    const hasTools = state.tools.length > 0;
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+    let mode = 'loading';
+    if (meta.syncing) mode = hasTools ? 'syncing' : 'loading';
+    else if (hasTools && !online) mode = 'offline';
+    else if (meta.source === 'live' && hasTools) mode = 'live';
+    else if (hasTools && meta.source === 'snapshot') mode = 'snapshot';
+    else if (hasTools) mode = 'cached';
+
+    const copy = {
+      loading: ['Loading tools…', 'Connecting'],
+      live: ['Live catalog', 'Auto-synced'],
+      syncing: ['Syncing…', meta.savedAt ? `Saved ${cacheTimeAgo(meta.savedAt)}` : 'Fetching latest'],
+      offline: ['Offline mode', meta.savedAt ? `Saved ${cacheTimeAgo(meta.savedAt)}` : 'Saved copy'],
+      snapshot: ['Built-in catalog', `${state.tools.length} tools ready`],
+      cached: ['Cached catalog', meta.savedAt ? `Saved ${cacheTimeAgo(meta.savedAt)}` : 'Saved copy']
+    }[mode] || ['Loading tools…', 'Connecting'];
+
+    const titles = {
+      loading: 'Loading tools…',
+      live: 'Live from the server — click to refresh',
+      syncing: 'Syncing the latest tools…',
+      offline: 'You are offline — showing saved tools',
+      snapshot: 'Built-in fallback catalog — click to refresh',
+      cached: 'Showing saved tools — click to refresh'
+    };
+
+    const pill = $('syncPill');
+    if (pill) {
+      pill.dataset.state = mode;
+      pill.classList.toggle('is-spinning', !!meta.syncing);
+      pill.setAttribute('aria-busy', meta.syncing ? 'true' : 'false');
+      pill.title = titles[mode] || 'Catalog status';
+      setText('syncLabel', copy[0]);
+      setText('syncSub', copy[1]);
+    }
+
+    const banner = $('cacheBanner');
+    if (banner) {
+      const showBanner = hasTools && !meta.syncing && (mode === 'offline' || mode === 'snapshot' || mode === 'cached');
+      banner.hidden = !showBanner;
+      if (showBanner) {
+        banner.dataset.state = mode;
+        let title = 'Showing saved tools';
+        let text = `Live sync is unavailable. Your saved catalog stays available automatically${meta.savedAt ? ` (updated ${cacheTimeAgo(meta.savedAt)})` : ''}.`;
+        if (mode === 'offline') {
+          title = 'You are offline';
+          text = `Showing your saved catalog${meta.savedAt ? ` from ${cacheTimeAgo(meta.savedAt)}` : ''}. It will sync automatically when the connection returns.`;
+        } else if (mode === 'snapshot') {
+          title = 'Built-in catalog active';
+          text = `Live sync is unavailable right now. Showing ${state.tools.length} saved tools — retrying automatically.`;
+        } else if (meta.error) {
+          text = `Live sync is unavailable (${meta.error}). Showing ${state.tools.length} saved tools from ${cacheTimeAgo(meta.savedAt)} — retrying automatically.`;
+        }
+        setText('cacheBannerTitle', title);
+        setText('cacheBannerText', text);
+        const retry = $('cacheRetryBtn');
+        if (retry) retry.textContent = 'Retry sync';
+      }
+    }
+  }
+
+  function scheduleToolsRetry() {
+    if (state.toolsRetryTimer) return;
+    const index = Math.min(state.toolsRetryCount, TOOLS_RETRY_DELAYS.length - 1);
+    const delay = TOOLS_RETRY_DELAYS[index];
+    state.toolsRetryCount = Math.min(state.toolsRetryCount + 1, TOOLS_RETRY_DELAYS.length);
+    state.toolsRetryTimer = setTimeout(() => {
+      state.toolsRetryTimer = null;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        updateSyncUI();
+        return;
+      }
+      loadTools({ background: true, notify: false });
+    }, delay);
+  }
+
+  function initToolsSyncControls() {
+    const pill = $('syncPill');
+    if (pill) pill.addEventListener('click', () => {
+      if (state.toolsMeta.syncing) return;
+      loadTools({ manual: true, notify: true });
+    });
+    const retry = $('cacheRetryBtn');
+    if (retry) retry.addEventListener('click', () => {
+      if (state.toolsMeta.syncing) return;
+      loadTools({ manual: true, notify: true });
+    });
+    window.addEventListener('online', () => {
+      updateSyncUI();
+      if (!state.toolsMeta.syncing) loadTools({ background: true, notify: false });
+    });
+    window.addEventListener('offline', updateSyncUI);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible' || state.toolsMeta.syncing) return;
+      const age = Date.now() - (state.toolsMeta.savedAt || 0);
+      if (state.toolsMeta.source !== 'live' || age > TOOLS_REFRESH_AFTER) {
+        loadTools({ background: true, notify: false });
+      }
+    });
+    setInterval(() => {
+      if (!document.hidden && state.tools.length) updateSyncUI();
+    }, 60000);
+  }
+
+  function loadTools(options = {}) {
+    if (state.toolsSyncPromise) return state.toolsSyncPromise;
+    const manual = !!options.manual;
+    const notify = manual || !!options.notify;
+    if (state.toolsRetryTimer) {
+      clearTimeout(state.toolsRetryTimer);
+      state.toolsRetryTimer = null;
+    }
+    state.toolsMeta.syncing = true;
+    state.toolsMeta.error = '';
+    updateSyncUI();
+    state.toolsSyncPromise = (async () => {
+      try {
+        const data = await api('/api/tools', { method: 'GET', headers: {}, credentials: 'omit', timeout: TOOLS_FETCH_TIMEOUT });
+        const rawTools = Array.isArray(data.tools) ? data.tools : [];
+        if (!rawTools.length) throw new Error('Server returned no tools');
+        const fresh = rawTools.map(normalizeTool).filter(t => t && t.id && t.name);
+        if (!fresh.length) throw new Error('Server returned no valid tools');
+        const changed = state.tools.length > 0 && catalogSignature(state.tools) !== catalogSignature(fresh);
+        state.tools = fresh;
+        state.toolsMeta.source = 'live';
+        state.toolsMeta.savedAt = Date.now();
+        state.toolsMeta.error = '';
+        state.toolsMeta.syncing = false;
+        state.toolsRetryCount = 0;
+        writeToolsCache(fresh, 'live');
+        applyFilters();
+        renderAll();
+        updateSyncUI();
+        if (notify) {
+          showToast(manual ? `Catalog synced — ${fresh.length} tools live.` : `Catalog updated — ${fresh.length} tools synced.`, 'success');
+        } else if (changed && options.announce) {
+          showToast(`Catalog updated — ${fresh.length} tools synced.`, 'success');
+        }
+        return { ok: true, count: fresh.length, source: 'live' };
+      } catch (err) {
+        console.warn('Failed to load tools:', err);
+        state.toolsMeta.syncing = false;
+        state.toolsMeta.error = (err && err.message) ? err.message : 'Request failed';
+        if (!state.tools.length) {
+          const snap = getSnapshotPayload();
+          if (snap) {
+            state.tools = snap.tools.map(normalizeTool);
+            state.toolsMeta.source = 'snapshot';
+            state.toolsMeta.savedAt = snap.savedAt || Date.now();
+            writeToolsCache(state.tools, 'snapshot', state.toolsMeta.savedAt);
+            applyFilters();
+            renderAll();
+          }
+        }
+        if (state.tools.length) {
+          updateSyncUI();
+          scheduleToolsRetry();
+          if (manual) showToast('Live sync unavailable — showing saved tools.', 'error');
+          return { ok: false, usedCache: true, count: state.tools.length, source: state.toolsMeta.source };
+        }
+        updateSyncUI();
+        const grid = $('toolsGrid');
+        if (grid) {
+          grid.innerHTML = `
+            <div class="error-card">
+              <h3>Could not load tools</h3>
+              <p class="muted">Please make sure the server is running and try refreshing the page.</p>
+            </div>
+          `;
+        }
+        if (manual) showToast('Could not sync tools. Please try again.', 'error');
+        return { ok: false, count: 0 };
+      } finally {
+        state.toolsMeta.syncing = false;
+        state.toolsSyncPromise = null;
+      }
+    })();
+    return state.toolsSyncPromise;
   }
 
   function normalizeTool(t) {
@@ -4291,6 +4598,7 @@
     setFooterYear();
     initHeader();
     initControls();
+    initToolsSyncControls();
     initModals();
     initSubmitForm();
     bindMyTools();
@@ -4331,27 +4639,20 @@
 
     loadUrlState();
     loadGuestPins();
+
+    // Paint saved/bundled tools immediately, then sync live data in parallel.
+    hydrateToolsFromCache();
+    updateSyncUI();
+    const toolsPromise = loadTools({ background: true, notify: false });
+    const stacksPromise = loadStacks();
+    const officialPromise = loadOfficialTools();
+    const promptsPromise = loadPrompts();
+
     await loadMe();
     loadUpvotes();
     await loadMyTools();
 
-    const stacksPromise = loadStacks();
-    const officialPromise = loadOfficialTools();
-    const promptsPromise = loadPrompts();
-    try {
-      await loadTools();
-    } catch (err) {
-      console.error('Failed to load tools:', err);
-      const grid = $('toolsGrid');
-      if (grid) {
-        grid.innerHTML = `
-          <div class="error-card">
-            <h3>Could not load tools</h3>
-            <p class="muted">Please make sure the server is running and try refreshing the page.</p>
-          </div>
-        `;
-      }
-    }
+    await toolsPromise;
     await stacksPromise;
     await officialPromise;
     await promptsPromise;
