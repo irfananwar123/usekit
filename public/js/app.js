@@ -1927,7 +1927,7 @@
             <button class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-id="${escapeHtml(tool.id)}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(tool.name)}" aria-pressed="${pinned ? 'true' : 'false'}" title="${pinned ? 'Unpin' : 'Pin'}">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
             </button>
-            <a class="btn-open" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-open-external="${escapeHtml(tool.id)}" aria-label="Open ${escapeHtml(tool.name)} in a new tab">Open <span aria-hidden="true">↗</span></a>
+            <button class="btn-open" data-open-tool="${escapeHtml(tool.id)}" type="button">Open <span aria-hidden="true">↗</span></button>
           </div>
         </div>
       </article>
@@ -1965,14 +1965,6 @@
     });
     qsa('[data-open-tool]', root).forEach(btn => {
       btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAppModal(btn.dataset.openTool); });
-    });
-    qsa('[data-open-external]', root).forEach(a => {
-      a.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const id = a.dataset.openExternal;
-        trackLaunch(id);
-        addRecent(id);
-      });
     });
   }
 
