@@ -839,6 +839,37 @@
     }
   }
 
+  async function fetchMissingLogos() {
+    const btn = $('fetchMissingLogosBtn');
+    if (!btn) return;
+    const original = btn.textContent;
+    btn.disabled = true;
+    let updated = 0;
+    let remaining = 1;
+    let rounds = 0;
+    try {
+      while (remaining > 0 && rounds < 12) {
+        btn.textContent = `Fetching logos… ${updated} updated`;
+        const data = await api('/api/admin/tools/fetch-logos', {
+          method: 'POST',
+          body: { missingOnly: true, limit: 12 }
+        });
+        updated += Number(data.updated || 0);
+        remaining = Number(data.remaining || 0);
+        rounds += 1;
+        if (!Number(data.processed || 0)) break;
+      }
+      showToast(`Logo fetch finished: ${updated} updated${remaining ? `, ${remaining} still missing` : ''}.`, 'success');
+      await refreshAll();
+    } catch (err) {
+      fail('Logo fetch failed', err);
+      showToast('Logo fetch failed: ' + (err.message || 'Unknown error'), 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
   async function approveTool(id) {
     try {
       await api(`/api/admin/tools/${encodeURIComponent(id)}/approve`, { method: 'POST', body: {} });
@@ -1171,6 +1202,8 @@
     });
     const deleteSelected = $('deleteSelectedBtn');
     if (deleteSelected) deleteSelected.addEventListener('click', deleteSelectedTools);
+    const fetchLogos = $('fetchMissingLogosBtn');
+    if (fetchLogos) fetchLogos.addEventListener('click', fetchMissingLogos);
     const clearAll = $('clearAllToolsBtn');
     if (clearAll) clearAll.addEventListener('click', clearAllTools);
 

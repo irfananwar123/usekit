@@ -2,7 +2,7 @@
    - network-first for pages and API (fresh HTML on every visit)
    - stale-while-revalidate for static code/icons (instant paint, updated in background)
    Asset URLs carry a content hash (?v=...) so a deploy can never mix old CSS with new HTML. */
-const CACHE_NAME = 'usekit-shell-v5';
+const CACHE_NAME = 'usekit-shell-v6';
 const CORE_ASSETS = [
   '/',
   '/index.html',

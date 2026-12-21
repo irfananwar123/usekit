@@ -54,52 +54,102 @@ async function fetchWithTimeout(url, { timeoutMs = 4000, headers = DEFAULT_HEADE
   }
 }
 
+function decodeEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#x([0-9a-f]+);/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (m, num) => String.fromCharCode(parseInt(num, 10)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function metaContent(html, attr, value) {
-  const re1 = new RegExp(`<meta[^>]+${attr}=["']${value}["'][^>]+content=["']([^"']*)["'][^>]*>`, 'i');
-  const re2 = new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+${attr}=["']${value}["'][^>]*>`, 'i');
+  const esc = String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re1 = new RegExp(`<meta[^>]+${attr}=["']${esc}["'][^>]+content=["']([^"']*)["'][^>]*>`, 'i');
+  const re2 = new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+${attr}=["']${esc}["'][^>]*>`, 'i');
   const m = html.match(re1) || html.match(re2);
-  return m ? m[1].trim() : '';
+  return m ? decodeEntities(m[1]) : '';
 }
 
 function resolveMaybe(baseUrl, maybe) {
-  const raw = String(maybe || '').trim();
+  const raw = decodeEntities(maybe).trim();
   if (!raw || /^data:/i.test(raw)) return '';
   try { return new URL(raw, baseUrl).toString(); } catch { return ''; }
+}
+
+function googleFaviconFor(baseUrl) {
+  try {
+    const host = new URL(baseUrl).hostname.replace(/^www\./i, '');
+    return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=256`;
+  } catch { return ''; }
 }
 
 /** Parse <head> metadata: real title, description, keywords and best HD icon. */
 function parseHead(html, baseUrl) {
   const head = String(html || '');
   const titleMatch = head.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim() : '';
-  const description = metaContent(head, 'name', 'description') || metaContent(head, 'property', 'og:description');
-  const keywords = metaContent(head, 'name', 'keywords');
+  let title = titleMatch ? decodeEntities(titleMatch[1]) : '';
+  title = title.replace(/\s*[|\-–—·]\s*(home|homepage|official site|official website)\s*$/i, '').trim();
+  const description = metaContent(head, 'name', 'description')
+    || metaContent(head, 'property', 'og:description')
+    || metaContent(head, 'name', 'twitter:description');
+  const keywords = metaContent(head, 'name', 'keywords') || metaContent(head, 'property', 'og:keywords') || '';
   const icons = [];
+  const addIcon = (rawHref, rel, sizes) => {
+    if (!rawHref || /^data:/i.test(rawHref)) return;
+    const abs = resolveMaybe(baseUrl, rawHref);
+    if (!abs) return;
+    const relLower = String(rel || '').toLowerCase();
+    const sizeText = String(sizes || '').toLowerCase();
+    const sizeMatch = sizeText.match(/(\d{2,4})\s*x\s*(\d{2,4})/);
+    const sizeNum = sizeMatch ? Math.min(Number(sizeMatch[1]), Number(sizeMatch[2])) : 0;
+    let score = 0;
+    if (/apple-touch-icon/.test(relLower)) score += 120;
+    else if (/mask-icon/.test(relLower)) score += 30;
+    else if (/shortcut/.test(relLower)) score += 25;
+    else if (/icon/.test(relLower)) score += 45;
+    else return;
+    if (sizeNum) score += Math.min(sizeNum, 512) / 6;
+    else if (/\bany\b/.test(sizeText)) score += 28;
+    if (/\.(png|webp)($|\?)/i.test(abs)) score += 12;
+    else if (/\.svg($|\?)/i.test(abs)) score += 8;
+    else if (/\.ico($|\?)/i.test(abs)) score += 2;
+    icons.push({ href: abs, score });
+  };
   const linkRe = /<link\b[^>]*>/gi;
   let m;
   while ((m = linkRe.exec(head))) {
     const tag = m[0];
-    const rel = (tag.match(/\brel\s*=\s*["']([^"']+)["']/i) || [])[1];
-    const href = (tag.match(/\bhref\s*=\s*["']([^"']+)["']/i) || [])[1];
+    const rel = (tag.match(/\brel\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+    const href = (tag.match(/\bhref\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
     const sizes = (tag.match(/\bsizes\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
-    if (!rel || !href || !/icon/i.test(rel)) continue;
-    const abs = resolveMaybe(baseUrl, href);
-    if (!abs) continue;
-    let score = /apple-touch-icon/i.test(rel) ? 100 : /icon/i.test(rel) ? 30 : 0;
-    const n = parseInt(sizes, 10);
-    if (!Number.isNaN(n)) score += Math.min(n, 512) / 10;
-    if (/\.png($|\?)/i.test(abs)) score += 5;
-    icons.push({ href: abs, score });
+    addIcon(href, rel, sizes);
+  }
+  // msapplication tile and social images are useful fallbacks when no icon link exists.
+  const tile = metaContent(head, 'name', 'msapplication-TileImage');
+  if (tile) addIcon(tile, 'icon', '144x144');
+  const ogImage = metaContent(head, 'property', 'og:image') || metaContent(head, 'name', 'twitter:image');
+  if (ogImage) {
+    const abs = resolveMaybe(baseUrl, ogImage);
+    if (abs) icons.push({ href: abs, score: 10 });
   }
   icons.sort((a, b) => b.score - a.score);
   let logo = icons.length ? icons[0].href : '';
+  if (!logo || (icons.length && icons[0].score <= 10)) {
+    // Social images are often banners; prefer a real favicon fallback for tool tiles.
+    logo = googleFaviconFor(baseUrl) || logo;
+  }
   if (!logo) {
     try { logo = new URL(baseUrl).origin + '/favicon.ico'; } catch { logo = ''; }
   }
   return {
     title: title.slice(0, 120),
     description: description.slice(0, 500),
-    keywords: keywords ? keywords.split(',').map(k => k.trim()).filter(Boolean) : [],
+    keywords: keywords ? keywords.split(',').map(k => decodeEntities(k)).filter(Boolean) : [],
     logo
   };
 }

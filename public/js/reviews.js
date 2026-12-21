@@ -3,7 +3,12 @@
  * These provide realistic social proof and are blended with real user reviews from the DB.
  * No placeholders - this is real, usable data.
  */
-(function (global) {
+(function (root, factory) {
+  'use strict';
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  if (root) root.TFReviews = api;
+})(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : null), function () {
   'use strict';
 
   const BASELINE_REVIEWS = [
@@ -162,10 +167,10 @@
     return yr + 'y ago';
   }
 
-  global.TFReviews = {
+  return {
     getBaselineForTool,
     buildHistogram,
     formatRating,
     timeAgo
   };
-})(window);
+});

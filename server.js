@@ -13,6 +13,7 @@ const cors = require('cors');
 const { db, slugify, nowISO } = require('./db');
 const seo = require('./seo');
 const discover = require('./discover');
+const toolPage = require('./tool-page');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -167,9 +168,11 @@ function pick(obj, keys) {
 
 // Fill in missing category/tags with the Auto-SEO Tagger for every tool source.
 function withAutoSeo({ name, description, url, category, tags, keywords }) {
-  const providedTags = Array.isArray(tags) ? tags.filter(Boolean) : [];
+  const providedTags = (Array.isArray(tags) ? tags : String(tags || '').split(','))
+    .map(t => safeStr(t, 30)).filter(Boolean).slice(0, 12);
   const result = seo.autoGenerateSeoTags(name, description, url, keywords || '');
-  const finalCategory = (category && String(category).trim() && category !== 'Other') ? category : (result.category || 'Other');
+  const normalizedInput = seo.normalizeCategory(category);
+  const finalCategory = (normalizedInput && normalizedInput !== 'Other') ? normalizedInput : (result.category || 'Other');
   const finalTags = providedTags.length ? providedTags : result.tags;
   return { category: finalCategory, tags: finalTags };
 }
@@ -298,70 +301,186 @@ function resolveUrlMaybe(baseUrl, maybe) {
   }
 }
 
-function parseIconFromHtml(html, baseUrl) {
-  const links = [];
-  // match <link ...>
+const LOGO_FETCH_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 UseKitBot/1.0';
+
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#x([0-9a-f]+);/gi, (m, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (m, num) => String.fromCharCode(parseInt(num, 10)));
+}
+
+function googleFaviconUrl(url) {
+  const domain = getDomain(url).replace(/^www\./i, '');
+  return domain ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=256` : '';
+}
+
+function metaTagContent(html, attr, value) {
+  const esc = String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re1 = new RegExp(`<meta[^>]+${attr}=["']${esc}["'][^>]+content=["']([^"']+)["']`, 'i');
+  const re2 = new RegExp(`<meta[^>]+content=["']([^"']+)["'][^>]+${attr}=["']${esc}["']`, 'i');
+  const m = String(html || '').match(re1) || String(html || '').match(re2);
+  return m ? decodeHtmlEntities(m[1]).trim() : '';
+}
+
+function parseIconCandidatesFromHtml(html, baseUrl) {
+  const candidates = [];
+  const addIcon = (rawHref, rel, sizes) => {
+    const href = resolveUrlMaybe(baseUrl, decodeHtmlEntities(rawHref).trim());
+    if (!href) return;
+    const relLower = String(rel || '').toLowerCase();
+    const sizeText = String(sizes || '').toLowerCase();
+    const sizeMatch = sizeText.match(/(\d{2,4})\s*x\s*(\d{2,4})/);
+    const sizeNum = sizeMatch ? Math.min(Number(sizeMatch[1]), Number(sizeMatch[2])) : 0;
+    let score = 0;
+    if (/apple-touch-icon/.test(relLower)) score += 120;
+    else if (/mask-icon/.test(relLower)) score += 30;
+    else if (/shortcut/.test(relLower)) score += 25;
+    else if (/icon/.test(relLower)) score += 45;
+    else return;
+    if (sizeNum) score += Math.min(sizeNum, 512) / 6;
+    else if (/\bany\b/.test(sizeText)) score += 28;
+    if (/\.(png|webp)($|\?)/i.test(href)) score += 12;
+    else if (/\.svg($|\?)/i.test(href)) score += 8;
+    else if (/\.ico($|\?)/i.test(href)) score += 2;
+    candidates.push({ href, score });
+  };
+
   const linkTagRe = /<link\b[^>]*>/ig;
   let m;
-  while ((m = linkTagRe.exec(html))) {
+  while ((m = linkTagRe.exec(String(html || '')))) {
     const tag = m[0];
-    const relMatch = tag.match(/\brel\s*=\s*["']([^"']+)["']/i);
-    const hrefMatch = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i);
-    const sizesMatch = tag.match(/\bsizes\s*=\s*["']([^"']+)["']/i);
-    if (!relMatch || !hrefMatch) continue;
-    const rel = relMatch[1].toLowerCase();
-    if (!rel.includes('icon')) continue;
-    const href = resolveUrlMaybe(baseUrl, hrefMatch[1]);
-    if (!href) continue;
-    let score = 0;
-    if (rel.includes('apple-touch-icon')) score += 100;
-    if (rel.includes('shortcut')) score += 10;
-    if (rel.includes('icon')) score += 20;
-    const sizes = sizesMatch ? sizesMatch[1].toLowerCase() : '';
-    const sizeNum = parseInt(sizes, 10);
-    if (!Number.isNaN(sizeNum)) score += Math.min(sizeNum, 512) / 10;
-    if (href.endsWith('.png')) score += 5;
-    if (href.endsWith('.svg')) score += 3;
-    links.push({ href, score });
+    const rel = (tag.match(/\brel\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+    const href = (tag.match(/\bhref\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+    const sizes = (tag.match(/\bsizes\s*=\s*["']([^"']+)["']/i) || [])[1] || '';
+    addIcon(href, rel, sizes);
   }
-  // og:image as a weaker fallback
-  const ogMatch = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["'][^>]*>/i)
-    || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["'][^>]*>/i);
-  if (ogMatch) {
-    const href = resolveUrlMaybe(baseUrl, ogMatch[1]);
-    if (href) links.push({ href, score: 5 });
+
+  const tile = metaTagContent(html, 'name', 'msapplication-TileImage');
+  if (tile) addIcon(tile, 'apple-touch-icon', '144x144');
+  const appleTitle = metaTagContent(html, 'name', 'msapplication-square310x310logo');
+  if (appleTitle) addIcon(appleTitle, 'apple-touch-icon', '310x310');
+
+  const pushImage = (raw, score) => {
+    const href = resolveUrlMaybe(baseUrl, decodeHtmlEntities(raw).trim());
+    if (href) candidates.push({ href, score });
+  };
+  pushImage(metaTagContent(html, 'property', 'og:image'), 10);
+  pushImage(metaTagContent(html, 'name', 'twitter:image'), 8);
+  pushImage(metaTagContent(html, 'itemprop', 'image'), 12);
+
+  const seen = new Set();
+  return candidates
+    .sort((a, b) => b.score - a.score)
+    .filter(c => {
+      if (!c.href || seen.has(c.href)) return false;
+      seen.add(c.href);
+      return true;
+    })
+    .map(c => c.href);
+}
+
+function parseIconFromHtml(html, baseUrl) {
+  const list = parseIconCandidatesFromHtml(html, baseUrl);
+  return list.length ? list[0] : '';
+}
+
+async function isUsableImageCandidate(url) {
+  if (!url) return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': LOGO_FETCH_UA,
+        'Accept': 'image/avif,image/webp,image/svg+xml,image/*,*/*;q=0.8',
+        'Range': 'bytes=0-2047'
+      }
+    });
+    const okStatus = res.ok || res.status === 206;
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    try { if (res.body && res.body.cancel) res.body.cancel().catch(() => {}); } catch { /* ignore */ }
+    if (!okStatus) return false;
+    if (ct.startsWith('image/')) return true;
+    return /\.(ico|svg|png|jpe?g|webp)(\?|$)/i.test(url) && !ct.includes('text/html');
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
   }
-  links.sort((a, b) => b.score - a.score);
-  return links.length ? links[0].href : '';
 }
 
 async function scrapeLogoForUrl(targetUrl) {
   const normalized = normalizeUrl(targetUrl);
   if (!normalized) throw new Error('Invalid URL');
+  const fallback = googleFaviconUrl(normalized);
+
+  let finalUrl = normalized;
+  let contentType = '';
+  let html = '';
+  let fetchedOk = false;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8000);
   try {
-    const res = await fetch(normalized, {
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (compatible; UseKitBot/1.0; +https://usekit.local)',
-        'Accept': 'text/html,application/xhtml+xml'
+    try {
+      const res = await fetch(normalized, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent': LOGO_FETCH_UA,
+          'Accept': 'text/html,application/xhtml+xml,image/*;q=0.8,*/*;q=0.5'
+        }
+      });
+      finalUrl = res.url || normalized;
+      contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok || res.status === 206) {
+        fetchedOk = true;
+        if (contentType.includes('text/html') || contentType.includes('application/xhtml') || !contentType) {
+          html = await res.text();
+        }
       }
+    } catch { /* network blocked: fall back to icon services below */ }
+
+    let origin = '';
+    try { origin = new URL(finalUrl).origin; } catch { origin = ''; }
+
+    const candidates = [];
+    if (/^image\//i.test(contentType)) candidates.push(finalUrl);
+    if (html) candidates.push(...parseIconCandidatesFromHtml(html, finalUrl));
+    if (origin) {
+      const originDomain = getDomain(origin).replace(/^www\./i, '');
+      if (originDomain) {
+        candidates.push(`https://logo.clearbit.com/${encodeURIComponent(originDomain)}`);
+        candidates.push(`https://unavatar.io/${encodeURIComponent(originDomain)}?fallback=false`);
+      }
+      candidates.push(`${origin}/apple-touch-icon.png`);
+      candidates.push(`${origin}/favicon.ico`);
+    }
+    if (fallback) candidates.push(fallback);
+
+    const seen = new Set();
+    const ordered = candidates.filter(c => {
+      if (!c || seen.has(c) || !/^https?:\/\//i.test(c)) return false;
+      seen.add(c);
+      return true;
     });
-    const finalUrl = res.url || normalized;
-    const contentType = (res.headers.get('content-type') || '').toLowerCase();
-    let icon = '';
-    if (contentType.includes('text/html')) {
-      const html = await res.text();
-      icon = parseIconFromHtml(html, finalUrl);
+
+    let logo = '';
+    if (fetchedOk) {
+      for (const cand of ordered.slice(0, 9)) {
+        if (cand === fallback) { logo = fallback; break; }
+        if (await isUsableImageCandidate(cand)) { logo = cand; break; }
+      }
     }
-    if (!icon) {
-      // default favicon at origin
-      const u = new URL(finalUrl);
-      icon = `${u.origin}/favicon.ico`;
-    }
-    return { logo: icon, finalUrl, domain: new URL(finalUrl).hostname };
+    if (!logo) logo = fallback || (origin ? `${origin}/favicon.ico` : '');
+    return { logo, finalUrl, domain: getDomain(finalUrl) || getDomain(normalized), candidates: ordered.slice(0, 8) };
   } finally {
     clearTimeout(timeout);
   }
@@ -370,42 +489,85 @@ async function scrapeLogoForUrl(targetUrl) {
 /* ----------------------------- Seed data ----------------------------- */
 
 function seedTools() {
-  // A curated starter catalog (real, useful web tools)
+  // A curated starter catalog of real, useful browser tools.
   return [
-    { name: 'ChatGPT', url: 'https://chatgpt.com', category: 'AI', tags: ['chat', 'writing', 'coding', 'assistant'], description: 'Conversational AI assistant for writing, coding, brainstorming, and everyday problem solving.', badge: 'TOP', featured: true, is_new: false, trending_score: 99, clicks: 2840 },
-    { name: 'Claude', url: 'https://claude.ai', category: 'AI', tags: ['chat', 'writing', 'reasoning', 'assistant'], description: 'A thoughtful AI assistant by Anthropic for analysis, writing, and coding.', badge: 'HOT', featured: true, is_new: false, trending_score: 96, clicks: 2210 },
-    { name: 'Perplexity', url: 'https://www.perplexity.ai', category: 'AI', tags: ['search', 'research', 'answers'], description: 'AI-powered answer engine that searches the web and cites sources.', badge: 'TRENDING', featured: false, is_new: true, trending_score: 93, clicks: 1670 },
-    { name: 'Gemini', url: 'https://gemini.google.com', category: 'AI', tags: ['chat', 'google', 'multimodal'], description: 'Google™s AI assistant for writing, planning, learning, and creative tasks.', badge: 'POPULAR', featured: false, is_new: false, trending_score: 91, clicks: 1980 },
-    { name: 'Canva', url: 'https://www.canva.com', category: 'Design', tags: ['design', 'templates', 'social', 'graphics'], description: 'Design anything with templates for social posts, presentations, logos, and more.', badge: 'TOP', featured: true, is_new: false, trending_score: 95, clicks: 3120 },
-    { name: 'Figma', url: 'https://www.figma.com', category: 'Design', tags: ['ui', 'design', 'collaboration', 'prototype'], description: 'Collaborative interface design tool for teams building products.', badge: 'PRO', featured: false, is_new: false, trending_score: 92, clicks: 2540 },
-    { name: 'Photopea', url: 'https://www.photopea.com', category: 'Design', tags: ['photo', 'editor', 'psd', 'free'], description: 'Advanced browser-based photo editor compatible with PSD, XD, and Sketch files.', badge: 'FREE', featured: false, is_new: false, trending_score: 88, clicks: 1890 },
-    { name: 'remove.bg', url: 'https://www.remove.bg', category: 'Design', tags: ['background', 'image', 'ai'], description: 'Remove image backgrounds automatically in seconds.', badge: 'AI', featured: false, is_new: false, trending_score: 86, clicks: 1750 },
-    { name: 'Notion', url: 'https://www.notion.so', category: 'Productivity', tags: ['notes', 'docs', 'wiki', 'tasks'], description: 'All-in-one workspace for notes, docs, projects, and team knowledge.', badge: 'TOP', featured: true, is_new: false, trending_score: 94, clicks: 3010 },
-    { name: 'TinyWow', url: 'https://tinywow.com', category: 'Productivity', tags: ['pdf', 'convert', 'files', 'utilities'], description: 'Free tools for PDF, images, video, writing, and file conversions.', badge: 'HANDY', featured: false, is_new: false, trending_score: 84, clicks: 1430 },
-    { name: 'Zapier', url: 'https://zapier.com', category: 'Productivity', tags: ['automation', 'integrations', 'workflow'], description: 'Automate workflows by connecting your favorite apps without code.', badge: 'PRO', featured: false, is_new: false, trending_score: 87, clicks: 1320 },
-    { name: 'Trello', url: 'https://trello.com', category: 'Productivity', tags: ['kanban', 'tasks', 'projects'], description: 'Visual project management with boards, lists, and cards.', badge: 'TEAM', featured: false, is_new: false, trending_score: 82, clicks: 1210 },
-    { name: 'GitHub', url: 'https://github.com', category: 'Development', tags: ['code', 'git', 'repos', 'collaboration'], description: 'Host, review, and ship code with the world™s leading developer platform.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 97, clicks: 4200 },
-    { name: 'CodePen', url: 'https://codepen.io', category: 'Development', tags: ['frontend', 'playground', 'css', 'js'], description: 'Social development environment for front-end designers and developers.', badge: 'DEV', featured: false, is_new: false, trending_score: 85, clicks: 1560 },
-    { name: 'JSFiddle', url: 'https://jsfiddle.net', category: 'Development', tags: ['playground', 'js', 'html', 'css'], description: 'Test and share JavaScript, CSS, and HTML code snippets online.', badge: 'CLASSIC', featured: false, is_new: false, trending_score: 74, clicks: 860 },
-    { name: 'Regex101', url: 'https://regex101.com', category: 'Development', tags: ['regex', 'testing', 'debug'], description: 'Build, test, and debug regular expressions with real-time explanations.', badge: 'DEV', featured: false, is_new: false, trending_score: 83, clicks: 990 },
-    { name: 'JSON Formatter', url: 'https://jsonformatter.org', category: 'Development', tags: ['json', 'format', 'validate'], description: 'Format, validate, and beautify JSON with a clean browser interface.', badge: 'UTILITY', featured: false, is_new: false, trending_score: 80, clicks: 1100 },
-    { name: 'Squoosh', url: 'https://squoosh.app', category: 'Images', tags: ['compress', 'images', 'webp', 'optimize'], description: 'Compress and compare images right in your browser.', badge: 'FAST', featured: false, is_new: false, trending_score: 89, clicks: 1675 },
-    { name: 'TinyPNG', url: 'https://tinypng.com', category: 'Images', tags: ['compress', 'png', 'webp', 'optimize'], description: 'Smart PNG and WebP compression for faster websites.', badge: 'POPULAR', featured: false, is_new: false, trending_score: 90, clicks: 2100 },
-    { name: 'Unsplash', url: 'https://unsplash.com', category: 'Images', tags: ['photos', 'free', 'stock'], description: 'Beautiful free images and photos you can download and use.', badge: 'FREE', featured: false, is_new: false, trending_score: 88, clicks: 1940 },
-    { name: 'Pixabay', url: 'https://pixabay.com', category: 'Images', tags: ['photos', 'vectors', 'free'], description: 'Free stock photos, illustrations, and vectors for creative projects.', badge: 'LIBRARY', featured: false, is_new: false, trending_score: 79, clicks: 980 },
-    { name: 'Google Fonts', url: 'https://fonts.google.com', category: 'Design', tags: ['fonts', 'typography', 'free'], description: 'Browse and use free, open-source fonts for web and design.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 92, clicks: 2600 },
-    { name: 'Coolors', url: 'https://coolors.co', category: 'Design', tags: ['colors', 'palette', 'generator'], description: 'Fast color palette generator for designers and developers.', badge: 'FUN', featured: false, is_new: false, trending_score: 87, clicks: 1490 },
-    { name: 'CapCut', url: 'https://www.capcut.com', category: 'Video', tags: ['video', 'editing', 'social'], description: 'Browser-friendly video editor for quick, polished content.', badge: 'NEW', featured: false, is_new: true, trending_score: 90, clicks: 1380 },
-    { name: 'Veed.io', url: 'https://www.veed.io', category: 'Video', tags: ['video', 'subtitles', 'editor'], description: 'Online video editor with subtitles, templates, and quick exports.', badge: 'CREATOR', featured: false, is_new: false, trending_score: 84, clicks: 1120 },
-    { name: 'Loom', url: 'https://www.loom.com', category: 'Video', tags: ['screen-recording', 'sharing', 'work'], description: 'Record your screen and camera to share quick video messages.', badge: 'WORK', featured: false, is_new: false, trending_score: 86, clicks: 1280 },
-    { name: 'Grammarly', url: 'https://www.grammarly.com', category: 'Writing', tags: ['grammar', 'writing', 'editing'], description: 'AI writing assistance for clarity, grammar, and tone.', badge: 'TOP', featured: false, is_new: false, trending_score: 89, clicks: 2050 },
-    { name: 'Hemingway Editor', url: 'https://hemingwayapp.com', category: 'Writing', tags: ['writing', 'clarity', 'editor'], description: 'Make your writing bold and clear with readability highlights.', badge: 'FOCUS', featured: false, is_new: false, trending_score: 75, clicks: 760 },
-    { name: 'QuillBot', url: 'https://quillbot.com', category: 'Writing', tags: ['paraphrase', 'writing', 'ai'], description: 'Paraphrasing and writing tools to refine your text.', badge: 'AI', featured: false, is_new: false, trending_score: 83, clicks: 1330 },
-    { name: 'Google Drive', url: 'https://drive.google.com', category: 'Productivity', tags: ['storage', 'files', 'cloud', 'google'], description: 'Store, share, and collaborate on files from anywhere.', badge: 'ESSENTIAL', featured: false, is_new: false, trending_score: 93, clicks: 3400 },
-    { name: 'WeTransfer', url: 'https://wetransfer.com', category: 'Productivity', tags: ['share', 'files', 'transfer'], description: 'Send large files simply and reliably.', badge: 'SIMPLE', featured: false, is_new: false, trending_score: 81, clicks: 990 },
-    { name: 'Speedtest', url: 'https://www.speedtest.net', category: 'Utilities', tags: ['internet', 'speed', 'network'], description: 'Test your internet connection speed and performance.', badge: 'UTILITY', featured: false, is_new: false, trending_score: 85, clicks: 1500 },
-    { name: 'VirusTotal', url: 'https://www.virustotal.com', category: 'Security', tags: ['security', 'scan', 'malware'], description: 'Analyze files and URLs for malware with multiple engines.', badge: 'TRUST', featured: false, is_new: false, trending_score: 84, clicks: 1180 },
-    { name: 'Have I Been Pwned', url: 'https://haveibeenpwned.com', category: 'Security', tags: ['security', 'breach', 'email'], description: 'Check if your email or accounts have appeared in data breaches.', badge: 'SECURE', featured: false, is_new: false, trending_score: 86, clicks: 1275 }
+    { name: "ChatGPT", url: "https://chatgpt.com", category: "AI", tags: ["chat","writing","coding","assistant"], description: "Conversational AI assistant for writing, coding, brainstorming, and everyday problem solving.", badge: "TOP", featured: true, is_new: false, trending_score: 99, clicks: 2840 },
+    { name: "Claude", url: "https://claude.ai", category: "AI", tags: ["chat","writing","reasoning","assistant"], description: "A thoughtful AI assistant by Anthropic for analysis, writing, and coding.", badge: "HOT", featured: true, is_new: false, trending_score: 96, clicks: 2210 },
+    { name: "Perplexity", url: "https://www.perplexity.ai", category: "AI", tags: ["search","research","answers"], description: "AI-powered answer engine that searches the web and cites sources.", badge: "TRENDING", featured: false, is_new: true, trending_score: 93, clicks: 1670 },
+    { name: "Gemini", url: "https://gemini.google.com", category: "AI", tags: ["chat","google","multimodal"], description: "Google's AI assistant for writing, planning, learning, and creative tasks.", badge: "POPULAR", featured: false, is_new: false, trending_score: 91, clicks: 1980 },
+    { name: "Canva", url: "https://www.canva.com", category: "Design", tags: ["design","templates","social","graphics"], description: "Design anything with templates for social posts, presentations, logos, and more.", badge: "TOP", featured: true, is_new: false, trending_score: 95, clicks: 3120 },
+    { name: "Figma", url: "https://www.figma.com", category: "Design", tags: ["ui","design","collaboration","prototype"], description: "Collaborative interface design tool for teams building products.", badge: "PRO", featured: false, is_new: false, trending_score: 92, clicks: 2540 },
+    { name: "Photopea", url: "https://www.photopea.com", category: "Design", tags: ["photo","editor","psd","free"], description: "Advanced browser-based photo editor compatible with PSD, XD, and Sketch files.", badge: "FREE", featured: false, is_new: false, trending_score: 88, clicks: 1890 },
+    { name: "remove.bg", url: "https://www.remove.bg", category: "Design", tags: ["background","image","ai"], description: "Remove image backgrounds automatically in seconds.", badge: "AI", featured: false, is_new: false, trending_score: 86, clicks: 1750 },
+    { name: "Notion", url: "https://www.notion.so", category: "Productivity", tags: ["notes","docs","wiki","tasks"], description: "All-in-one workspace for notes, docs, projects, and team knowledge.", badge: "TOP", featured: true, is_new: false, trending_score: 94, clicks: 3010 },
+    { name: "TinyWow", url: "https://tinywow.com", category: "Productivity", tags: ["pdf","convert","files","utilities"], description: "Free tools for PDF, images, video, writing, and file conversions.", badge: "HANDY", featured: false, is_new: false, trending_score: 84, clicks: 1430 },
+    { name: "Zapier", url: "https://zapier.com", category: "Productivity", tags: ["automation","integrations","workflow"], description: "Automate workflows by connecting your favorite apps without code.", badge: "PRO", featured: false, is_new: false, trending_score: 87, clicks: 1320 },
+    { name: "Trello", url: "https://trello.com", category: "Productivity", tags: ["kanban","tasks","projects"], description: "Visual project management with boards, lists, and cards.", badge: "TEAM", featured: false, is_new: false, trending_score: 82, clicks: 1210 },
+    { name: "GitHub", url: "https://github.com", category: "Development", tags: ["code","git","repos","collaboration"], description: "Host, review, and ship code with the world's leading developer platform.", badge: "ESSENTIAL", featured: false, is_new: false, trending_score: 97, clicks: 4200 },
+    { name: "CodePen", url: "https://codepen.io", category: "Development", tags: ["frontend","playground","css","js"], description: "Social development environment for front-end designers and developers.", badge: "DEV", featured: false, is_new: false, trending_score: 85, clicks: 1560 },
+    { name: "JSFiddle", url: "https://jsfiddle.net", category: "Development", tags: ["playground","js","html","css"], description: "Test and share JavaScript, CSS, and HTML code snippets online.", badge: "CLASSIC", featured: false, is_new: false, trending_score: 74, clicks: 860 },
+    { name: "Regex101", url: "https://regex101.com", category: "Development", tags: ["regex","testing","debug"], description: "Build, test, and debug regular expressions with real-time explanations.", badge: "DEV", featured: false, is_new: false, trending_score: 83, clicks: 990 },
+    { name: "JSON Formatter", url: "https://jsonformatter.org", category: "Development", tags: ["json","format","validate"], description: "Format, validate, and beautify JSON with a clean browser interface.", badge: "UTILITY", featured: false, is_new: false, trending_score: 80, clicks: 1100 },
+    { name: "Squoosh", url: "https://squoosh.app", category: "Images", tags: ["compress","images","webp","optimize"], description: "Compress and compare images right in your browser.", badge: "FAST", featured: false, is_new: false, trending_score: 89, clicks: 1675 },
+    { name: "TinyPNG", url: "https://tinypng.com", category: "Images", tags: ["compress","png","webp","optimize"], description: "Smart PNG and WebP compression for faster websites.", badge: "POPULAR", featured: false, is_new: false, trending_score: 90, clicks: 2100 },
+    { name: "Unsplash", url: "https://unsplash.com", category: "Images", tags: ["photos","free","stock"], description: "Beautiful free images and photos you can download and use.", badge: "FREE", featured: false, is_new: false, trending_score: 88, clicks: 1940 },
+    { name: "Pixabay", url: "https://pixabay.com", category: "Images", tags: ["photos","vectors","free"], description: "Free stock photos, illustrations, and vectors for creative projects.", badge: "LIBRARY", featured: false, is_new: false, trending_score: 79, clicks: 980 },
+    { name: "Google Fonts", url: "https://fonts.google.com", category: "Design", tags: ["fonts","typography","free"], description: "Browse and use free, open-source fonts for web and design.", badge: "ESSENTIAL", featured: false, is_new: false, trending_score: 92, clicks: 2600 },
+    { name: "Coolors", url: "https://coolors.co", category: "Design", tags: ["colors","palette","generator"], description: "Fast color palette generator for designers and developers.", badge: "FUN", featured: false, is_new: false, trending_score: 87, clicks: 1490 },
+    { name: "CapCut", url: "https://www.capcut.com", category: "Video", tags: ["video","editing","social"], description: "Browser-friendly video editor for quick, polished content.", badge: "NEW", featured: false, is_new: true, trending_score: 90, clicks: 1380 },
+    { name: "Veed.io", url: "https://www.veed.io", category: "Video", tags: ["video","subtitles","editor"], description: "Online video editor with subtitles, templates, and quick exports.", badge: "CREATOR", featured: false, is_new: false, trending_score: 84, clicks: 1120 },
+    { name: "Loom", url: "https://www.loom.com", category: "Video", tags: ["screen-recording","sharing","work"], description: "Record your screen and camera to share quick video messages.", badge: "WORK", featured: false, is_new: false, trending_score: 86, clicks: 1280 },
+    { name: "Grammarly", url: "https://www.grammarly.com", category: "Writing", tags: ["grammar","writing","editing"], description: "AI writing assistance for clarity, grammar, and tone.", badge: "TOP", featured: false, is_new: false, trending_score: 89, clicks: 2050 },
+    { name: "Hemingway Editor", url: "https://hemingwayapp.com", category: "Writing", tags: ["writing","clarity","editor"], description: "Make your writing bold and clear with readability highlights.", badge: "FOCUS", featured: false, is_new: false, trending_score: 75, clicks: 760 },
+    { name: "QuillBot", url: "https://quillbot.com", category: "Writing", tags: ["paraphrase","writing","ai"], description: "Paraphrasing and writing tools to refine your text.", badge: "AI", featured: false, is_new: false, trending_score: 83, clicks: 1330 },
+    { name: "Google Drive", url: "https://drive.google.com", category: "Productivity", tags: ["storage","files","cloud","google"], description: "Store, share, and collaborate on files from anywhere.", badge: "ESSENTIAL", featured: false, is_new: false, trending_score: 93, clicks: 3400 },
+    { name: "WeTransfer", url: "https://wetransfer.com", category: "Productivity", tags: ["share","files","transfer"], description: "Send large files simply and reliably.", badge: "SIMPLE", featured: false, is_new: false, trending_score: 81, clicks: 990 },
+    { name: "Speedtest", url: "https://www.speedtest.net", category: "Utilities", tags: ["internet","speed","network"], description: "Test your internet connection speed and performance.", badge: "UTILITY", featured: false, is_new: false, trending_score: 85, clicks: 1500 },
+    { name: "VirusTotal", url: "https://www.virustotal.com", category: "Security", tags: ["security","scan","malware"], description: "Analyze files and URLs for malware with multiple engines.", badge: "TRUST", featured: false, is_new: false, trending_score: 84, clicks: 1180 },
+    { name: "Have I Been Pwned", url: "https://haveibeenpwned.com", category: "Security", tags: ["security","breach","email"], description: "Check if your email or accounts have appeared in data breaches.", badge: "SECURE", featured: false, is_new: false, trending_score: 86, clicks: 1275 },
+    { name: "DeepSeek", url: "https://chat.deepseek.com", category: "AI", tags: ["ai","chat","coding","reasoning"], description: "Open-weight AI assistant for reasoning, coding help, and everyday questions.", badge: "NEW", featured: false, is_new: true, trending_score: 94, clicks: 1820, pricing: "freemium" },
+    { name: "Grok", url: "https://grok.com", category: "AI", tags: ["ai","chat","search","social"], description: "Conversational AI assistant with real-time web and social context.", badge: "TRENDING", featured: false, is_new: true, trending_score: 90, clicks: 1420, pricing: "freemium" },
+    { name: "Le Chat", url: "https://chat.mistral.ai", category: "AI", tags: ["ai","chat","writing","research"], description: "Mistral's fast AI assistant for drafting, coding, and document analysis.", badge: "AI", featured: false, is_new: false, trending_score: 85, clicks: 760, pricing: "freemium" },
+    { name: "Hugging Face", url: "https://huggingface.co", category: "AI", tags: ["ai","models","datasets","open-source"], description: "Explore, test, and host open-source AI models, datasets, and demos.", badge: "OPEN", featured: false, is_new: false, trending_score: 88, clicks: 1340, pricing: "freemium" },
+    { name: "NotebookLM", url: "https://notebooklm.google.com", category: "AI", tags: ["ai","research","notes","study"], description: "Upload sources and get an AI research notebook with grounded summaries.", badge: "STUDY", featured: false, is_new: true, trending_score: 91, clicks: 1680, pricing: "freemium" },
+    { name: "Suno", url: "https://suno.com", category: "AI", tags: ["ai","music","audio","generator"], description: "Generate original songs and music with AI from a text prompt.", badge: "MUSIC", featured: false, is_new: false, trending_score: 86, clicks: 1150, pricing: "freemium" },
+    { name: "ElevenLabs", url: "https://elevenlabs.io", category: "AI", tags: ["ai","audio","voice","transcription"], description: "Turn text into lifelike AI voiceovers in dozens of languages.", badge: "VOICE", featured: false, is_new: false, trending_score: 87, clicks: 1210, pricing: "freemium" },
+    { name: "Framer", url: "https://www.framer.com", category: "Design", tags: ["website","design","no-code","builder"], description: "Design and publish responsive websites with a visual canvas and AI helpers.", badge: "WEB", featured: false, is_new: false, trending_score: 89, clicks: 1540, pricing: "freemium" },
+    { name: "Penpot", url: "https://penpot.app", category: "Design", tags: ["design","prototype","open-source","collaboration"], description: "Open-source design and prototyping platform for product teams.", badge: "OPEN", featured: false, is_new: false, trending_score: 82, clicks: 680, pricing: "free", open_source: true },
+    { name: "Excalidraw", url: "https://excalidraw.com", category: "Design", tags: ["whiteboard","diagram","collaboration","sketch"], description: "Hand-drawn style whiteboard for diagrams, wireframes, and brainstorming.", badge: "WHITEBOARD", featured: false, is_new: false, trending_score: 88, clicks: 1720, pricing: "free", open_source: true },
+    { name: "Color Hunt", url: "https://colorhunt.co", category: "Design", tags: ["colors","palette","design"], description: "Curated color palettes to copy and use in your next design.", badge: "COLORS", featured: false, is_new: false, trending_score: 78, clicks: 820, pricing: "free" },
+    { name: "Lucide", url: "https://lucide.dev", category: "Design", tags: ["icons","svg","open-source","developer"], description: "Beautiful open-source icon library with a searchable browser and SVG copy.", badge: "ICONS", featured: false, is_new: false, trending_score: 80, clicks: 690, pricing: "free", open_source: true },
+    { name: "iLoveIMG", url: "https://www.iloveimg.com", category: "Images", tags: ["image","compress","resize","convert"], description: "Compress, resize, crop, and convert images online in seconds.", badge: "HANDY", featured: false, is_new: false, trending_score: 86, clicks: 1490, pricing: "freemium" },
+    { name: "Cleanup.pictures", url: "https://cleanup.pictures", category: "Images", tags: ["image","background","ai","editor"], description: "Erase unwanted objects, people, or text from photos with AI.", badge: "AI", featured: false, is_new: false, trending_score: 84, clicks: 980, pricing: "freemium" },
+    { name: "Pixlr", url: "https://pixlr.com", category: "Images", tags: ["photo","editor","image","ai"], description: "Quick browser photo editor with AI tools, filters, and layers.", badge: "EDITOR", featured: false, is_new: false, trending_score: 81, clicks: 1100, pricing: "freemium" },
+    { name: "CloudConvert", url: "https://cloudconvert.com", category: "Utilities", tags: ["converter","files","pdf","video"], description: "Convert files between 200+ formats including PDF, video, audio, and images.", badge: "CONVERT", featured: false, is_new: false, trending_score: 87, clicks: 1370, pricing: "freemium" },
+    { name: "Clipchamp", url: "https://clipchamp.com", category: "Video", tags: ["video","editing","templates"], description: "Easy video editor with templates, auto-captions, and screen recording.", badge: "VIDEO", featured: false, is_new: false, trending_score: 83, clicks: 1040, pricing: "freemium" },
+    { name: "Kapwing", url: "https://www.kapwing.com", category: "Video", tags: ["video","subtitles","resize","ai"], description: "Edit videos, add subtitles, and resize clips for every social platform.", badge: "CREATOR", featured: false, is_new: false, trending_score: 85, clicks: 1230, pricing: "freemium" },
+    { name: "Descript", url: "https://www.descript.com", category: "Video", tags: ["video","transcription","podcast","editing"], description: "Edit video and podcasts by editing the transcript, with AI voices and clips.", badge: "STUDIO", featured: false, is_new: false, trending_score: 84, clicks: 900, pricing: "freemium" },
+    { name: "DeepL", url: "https://www.deepl.com/translator", category: "Writing", tags: ["translation","writing","language","ai"], description: "High-accuracy translations and a writer editor for clearer text.", badge: "TRANSLATE", featured: false, is_new: false, trending_score: 90, clicks: 2480, pricing: "freemium" },
+    { name: "LanguageTool", url: "https://languagetool.org", category: "Writing", tags: ["grammar","writing","editing","open-source"], description: "Grammar, spelling, and style checker for many languages and apps.", badge: "GRAMMAR", featured: false, is_new: false, trending_score: 81, clicks: 1010, pricing: "freemium" },
+    { name: "Wordtune", url: "https://www.wordtune.com", category: "Writing", tags: ["writing","paraphrase","ai","editing"], description: "Rewrite and rephrase sentences with AI while keeping your meaning.", badge: "REWRITE", featured: false, is_new: false, trending_score: 79, clicks: 840, pricing: "freemium" },
+    { name: "ClickUp", url: "https://clickup.com", category: "Productivity", tags: ["tasks","project","docs","workflow"], description: "All-in-one work platform for tasks, docs, goals, and team collaboration.", badge: "TEAM", featured: false, is_new: false, trending_score: 85, clicks: 1380, pricing: "freemium" },
+    { name: "Asana", url: "https://asana.com", category: "Productivity", tags: ["tasks","project","team","planning"], description: "Plan projects, assign tasks, and track team goals on one board.", badge: "PLAN", featured: false, is_new: false, trending_score: 82, clicks: 1120, pricing: "freemium" },
+    { name: "Airtable", url: "https://airtable.com", category: "Productivity", tags: ["database","spreadsheet","no-code","tables"], description: "Build flexible databases and workflow apps with a spreadsheet-style UI.", badge: "NO-CODE", featured: false, is_new: false, trending_score: 84, clicks: 1260, pricing: "freemium" },
+    { name: "Miro", url: "https://miro.com", category: "Design", tags: ["whiteboard","collaboration","diagram","workshop"], description: "Collaborative online whiteboard for workshops, journey maps, and planning.", badge: "TEAM", featured: false, is_new: false, trending_score: 84, clicks: 1320, pricing: "freemium" },
+    { name: "Calendly", url: "https://calendly.com", category: "Productivity", tags: ["calendar","scheduling","meetings"], description: "Share a link to book meetings without the back-and-forth emails.", badge: "SCHEDULE", featured: false, is_new: false, trending_score: 80, clicks: 970, pricing: "freemium" },
+    { name: "Toggl Track", url: "https://toggl.com/track", category: "Productivity", tags: ["time-tracking","timer","work","remote"], description: "Simple time tracking for projects, teams, and billing.", badge: "TIME", featured: false, is_new: false, trending_score: 77, clicks: 720, pricing: "freemium" },
+    { name: "Dropbox", url: "https://www.dropbox.com", category: "Productivity", tags: ["storage","files","cloud","share"], description: "Cloud storage for syncing, sharing, and sending large files.", badge: "CLOUD", featured: false, is_new: false, trending_score: 83, clicks: 2100, pricing: "freemium" },
+    { name: "StackBlitz", url: "https://stackblitz.com", category: "Development", tags: ["playground","code","frontend","node"], description: "Instant full-stack dev environments in the browser - no install needed.", badge: "DEV", featured: false, is_new: false, trending_score: 87, clicks: 1410, pricing: "freemium" },
+    { name: "CodeSandbox", url: "https://codesandbox.io", category: "Development", tags: ["playground","code","frontend","collaboration"], description: "Cloud development environments for building, previewing, and sharing web apps.", badge: "SANDBOX", featured: false, is_new: false, trending_score: 81, clicks: 980, pricing: "freemium" },
+    { name: "Hoppscotch", url: "https://hoppscotch.io", category: "Development", tags: ["api","testing","http","open-source"], description: "Open-source API client to test REST, GraphQL, and realtime requests.", badge: "API", featured: false, is_new: false, trending_score: 80, clicks: 760, pricing: "free", open_source: true },
+    { name: "Postman", url: "https://www.postman.com", category: "Development", tags: ["api","testing","collaboration","http"], description: "Design, test, and document APIs with a collaborative toolkit.", badge: "API", featured: false, is_new: false, trending_score: 86, clicks: 1560, pricing: "freemium" },
+    { name: "Vercel", url: "https://vercel.com", category: "Development", tags: ["hosting","deploy","frontend","website"], description: "Deploy front-end projects and serverless functions with zero config.", badge: "DEPLOY", featured: false, is_new: false, trending_score: 90, clicks: 1890, pricing: "freemium" },
+    { name: "Carbon", url: "https://carbon.now.sh", category: "Development", tags: ["code","screenshot","share","design"], description: "Create beautiful images of your source code to share anywhere.", badge: "SNIP", featured: false, is_new: false, trending_score: 76, clicks: 640, pricing: "free", open_source: true },
+    { name: "Transform", url: "https://transform.tools", category: "Development", tags: ["converter","code","json","developer"], description: "Convert JSON, TypeScript, HTML, and many other code formats instantly.", badge: "CONVERT", featured: false, is_new: false, trending_score: 79, clicks: 710, pricing: "free", open_source: true },
+    { name: "Bitwarden", url: "https://bitwarden.com", category: "Security", tags: ["password","security","open-source","privacy"], description: "Open-source password manager that syncs logins across every device.", badge: "SECURE", featured: false, is_new: false, trending_score: 86, clicks: 1460, pricing: "freemium", open_source: true },
+    { name: "urlscan.io", url: "https://urlscan.io", category: "Security", tags: ["security","scan","url","phishing"], description: "Scan and analyze any website for malicious behavior and phishing.", badge: "SCAN", featured: false, is_new: false, trending_score: 78, clicks: 540, pricing: "freemium" },
+    { name: "PDF24", url: "https://tools.pdf24.org", category: "Productivity", tags: ["pdf","convert","compress","documents"], description: "Free PDF tools to merge, split, compress, and convert documents.", badge: "PDF", featured: false, is_new: false, trending_score: 84, clicks: 1620, pricing: "free" },
+    { name: "Omni Calculator", url: "https://www.omnicalculator.com", category: "Utilities", tags: ["calculator","math","finance","convert"], description: "Thousands of free calculators for math, finance, health, and everyday tasks.", badge: "CALC", featured: false, is_new: false, trending_score: 80, clicks: 1180, pricing: "free" },
+    { name: "QR Code Monkey", url: "https://www.qrcode-monkey.com", category: "Utilities", tags: ["qrcode","generator","design","marketing"], description: "Generate custom QR codes with logos, colors, and high-res downloads.", badge: "QR", featured: false, is_new: false, trending_score: 79, clicks: 930, pricing: "free" },
+    { name: "Wayback Machine", url: "https://web.archive.org", category: "Utilities", tags: ["archive","research","history","website"], description: "Explore archived snapshots of websites and pages from across the web.", badge: "ARCHIVE", featured: false, is_new: false, trending_score: 85, clicks: 2040, pricing: "free" },
+    { name: "Google Trends", url: "https://trends.google.com", category: "Marketing", tags: ["trends","research","seo","marketing"], description: "See what the world is searching for with real-time trend data.", badge: "TRENDS", featured: false, is_new: false, trending_score: 83, clicks: 1390, pricing: "free" }
   ];
 }
 
@@ -600,7 +762,7 @@ function toolCard(t) {
     description: t.description,
     category: t.category,
     tags: Array.isArray(t.tags) ? t.tags : [],
-    logo: t.logo || '',
+    logo: t.logo || googleFaviconUrl(t.url) || '',
     badge: t.badge || '',
     featured: !!t.featured,
     is_new: !!t.is_new,
@@ -1092,7 +1254,7 @@ app.put('/api/admin/tools/:id', requireAdmin, async (req, res) => {
       patch.url = url;
     }
     if (req.body.description !== undefined) patch.description = safeStr(req.body.description, 800);
-    if (req.body.category !== undefined) patch.category = safeStr(req.body.category, 40) || 'Other';
+    if (req.body.category !== undefined) patch.category = seo.normalizeCategory(safeStr(req.body.category, 40)) || 'Other';
     if (req.body.tags !== undefined) patch.tags = parseTags(req.body.tags);
     if (req.body.badge !== undefined) patch.badge = safeStr(req.body.badge, 20);
     if (req.body.featured !== undefined) patch.featured = !!req.body.featured;
@@ -1124,16 +1286,22 @@ app.put('/api/admin/tools/:id', requireAdmin, async (req, res) => {
     }
     if (req.body.slug !== undefined) patch.slug = slugify(req.body.slug);
 
-    // Auto-SEO tagger fills tags whenever the admin leaves them blank.
-    if (patch.tags !== undefined && !patch.tags.length) {
+    // Auto-SEO tagger fills tags whenever the admin leaves them blank, when the
+    // category is empty/Other, or when auto_seo is explicitly requested.
+    const autoSeoRequested = req.body.auto_seo === true
+      || (req.body.tags !== undefined && (!patch.tags || !patch.tags.length))
+      || (req.body.category !== undefined && (!patch.category || patch.category === 'Other'));
+    if (autoSeoRequested) {
       const auto = seo.autoGenerateSeoTags(
         patch.name || existing.name,
-        patch.description || existing.description,
+        patch.description !== undefined ? patch.description : existing.description,
         patch.url || existing.url,
-        ''
+        safeStr(req.body.keywords, 400)
       );
-      patch.tags = auto.tags;
-      if (!patch.category) patch.category = auto.category;
+      if (req.body.tags === undefined || !patch.tags || !patch.tags.length) patch.tags = auto.tags;
+      if ((req.body.category === undefined || !patch.category || patch.category === 'Other') && auto.category && auto.category !== 'Other') {
+        patch.category = auto.category;
+      }
     }
 
     // auto-scrape logo if explicitly requested by flag or if URL changed and logo empty
@@ -1257,6 +1425,65 @@ app.post('/api/admin/scrape-logo', requireAdmin, async (req, res) => {
   } catch (e) {
     console.error('Scrape logo error:', e.message);
     res.status(400).json({ error: 'Could not fetch logo from that site. You can paste a logo URL manually.' });
+  }
+});
+
+// Fetch + persist real logos for a batch of tools (admin batch tool + startup backfill).
+async function fetchLogosForTools({ ids = [], missingOnly = true, force = false, limit = 25 } = {}) {
+  const all = await db.listTools({});
+  const wantedIds = new Set((Array.isArray(ids) ? ids : []).map(String));
+  let targets = all.filter(t => {
+    if (wantedIds.size) return wantedIds.has(String(t.id));
+    if (force) return true;
+    return missingOnly ? !t.logo : true;
+  });
+  const total = targets.length;
+  const cap = Math.max(1, Math.min(60, Number(limit) || 25));
+  targets = targets.slice(0, cap);
+
+  const results = [];
+  let updated = 0;
+  let failed = 0;
+  let cursor = 0;
+
+  async function worker() {
+    while (cursor < targets.length) {
+      const tool = targets[cursor++];
+      try {
+        const url = normalizeUrl(tool.url);
+        if (!url) throw new Error('Invalid URL');
+        const scraped = await scrapeLogoForUrl(url);
+        const logo = scraped.logo || googleFaviconUrl(url) || '';
+        if (!logo) throw new Error('No logo found');
+        await db.updateTool(tool.id, { logo });
+        updated++;
+        results.push({ id: tool.id, name: tool.name, ok: true, logo });
+      } catch (e) {
+        failed++;
+        results.push({ id: tool.id, name: tool.name, ok: false, error: e.message || 'Failed' });
+      }
+    }
+  }
+  const workers = Math.min(4, Math.max(1, targets.length));
+  await Promise.all(Array.from({ length: workers }, () => worker()));
+
+  const after = await db.listTools({});
+  const remaining = after.filter(t => !t.logo).length;
+  return { total, processed: targets.length, updated, failed, remaining, results };
+}
+
+app.post('/api/admin/tools/fetch-logos', requireAdmin, async (req, res) => {
+  try {
+    const result = await fetchLogosForTools({
+      ids: Array.isArray(req.body && req.body.ids) ? req.body.ids : [],
+      missingOnly: !(req.body && req.body.missingOnly === false),
+      force: !!(req.body && req.body.force),
+      limit: Number(req.body && req.body.limit) || 25
+    });
+    res.json({ ok: true, ...result });
+  } catch (e) {
+    console.error('Batch logo fetch error:', e);
+    res.status(500).json({ error: 'Could not fetch logos right now.' });
   }
 });
 
@@ -1552,192 +1779,96 @@ app.get('/sitemap.xml', async (req, res) => {
 
 /* ----------------------------- Tool detail page (SSR/meta) ----------------------------- */
 
-function renderToolPage(tool, baseUrl) {
-  const title = `${tool.name} — UseKit`;
-  const desc = (tool.description || `Discover ${tool.name} on UseKit.`).slice(0, 200);
-  const pageUrl = `${baseUrl}/tool/${encodeURIComponent(tool.slug)}`;
-  const logo = tool.logo || `${baseUrl}/favicon.svg`;
-  const tags = Array.isArray(tool.tags) ? tool.tags : [];
-  const letter = escapeHtml((tool.name || '?').slice(0, 1).toUpperCase());
-  const domain = getDomain(tool.url);
-  const badgeUrl = `${baseUrl}/badge/${encodeURIComponent(tool.slug)}.svg`;
-  const embedSnippet = `<a href="${pageUrl}" target="_blank" rel="noopener" title="Featured on UseKit">\n  <img src="${badgeUrl}" alt="Featured on UseKit — ${String(tool.name || '').replace(/"/g, '&quot;')}" height="40" />\n</a>`;
-  const jsonLd = {
-    '@context': 'https://schema.org',
-    '@type': 'WebApplication',
-    name: tool.name,
-    url: tool.url,
-    applicationCategory: tool.category || 'WebApplication',
-    operatingSystem: 'Web',
-    description: tool.description || '',
-    image: logo,
-    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }
-  };
-  const tagChips = tags.map(t => `<span class="tool-tag">#${escapeHtml(t)}</span>`).join('');
+function relatedToolsFor(tool, allTools, limit = 4) {
+  const baseTags = new Set((tool.tags || []).map(t => String(t).toLowerCase()));
+  return (allTools || [])
+    .filter(t => t.id !== tool.id && t.status === 'approved')
+    .map(t => {
+      let score = 0;
+      if (t.category && t.category === tool.category) score += 3;
+      score += (t.tags || []).filter(tag => baseTags.has(String(tag).toLowerCase())).length;
+      return { t, score };
+    })
+    .filter(x => x.score > 0)
+    .sort((a, b) =>
+      (Number(b.t.is_my_tool) - Number(a.t.is_my_tool))
+      || (b.score - a.score)
+      || (Number(b.t.trending_score || 0) - Number(a.t.trending_score || 0))
+      || (Number(b.t.clicks || 0) - Number(a.t.clicks || 0)))
+    .slice(0, limit)
+    .map(x => x.t);
+}
+
+function renderToolNotFoundPage(baseUrl, slug) {
+  const readable = escapeHtml(String(slug || '').replace(/[-_]+/g, ' ').trim() || 'this tool');
+  const home = escapeHtml(baseUrl || '');
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>${escapeHtml(title)}</title>
-  <meta name="description" content="${escapeHtml(desc)}" />
-  <meta name="robots" content="index,follow" />
-  <meta name="theme-color" content="#EEF4FF" />
-  <link rel="manifest" href="/manifest.json" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Tool not found — UseKit</title>
+  <meta name="robots" content="noindex,follow" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="/icon-192.png" />
-  <link rel="canonical" href="${escapeHtml(pageUrl)}" />
-  <meta property="og:type" content="website" />
-  <meta property="og:site_name" content="UseKit" />
-  <meta property="og:title" content="${escapeHtml(title)}" />
-  <meta property="og:description" content="${escapeHtml(desc)}" />
-  <meta property="og:url" content="${escapeHtml(pageUrl)}" />
-  <meta property="og:image" content="${escapeHtml(logo)}" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="${escapeHtml(title)}" />
-  <meta name="twitter:description" content="${escapeHtml(desc)}" />
-  <meta name="twitter:image" content="${escapeHtml(logo)}" />
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/style.css" />
-  <script type="application/ld+json">${JSON.stringify(jsonLd).replace(/</g, '\\u003c')}</script>
+  <script>document.documentElement.classList.add('js');</script>
 </head>
-<body class="tool-page-body">
-  <div class="page-bg" aria-hidden="true">
-    <div class="page-glow page-glow-a"></div>
-    <div class="page-glow page-glow-b"></div>
-    <div class="page-grid"></div>
-  </div>
-  <header class="site-header scrolled">
+<body class="tp-body tool-view">
+  <div class="page-bg" aria-hidden="true"><div class="page-glow page-glow-a"></div><div class="page-glow page-glow-b"></div></div>
+  <header class="site-header scrolled tp-header">
     <div class="container nav-wrap">
       <a class="brand" href="/" aria-label="UseKit home">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <rect x="2.5" y="2.5" width="19" height="19" rx="6" fill="#0B0F19"/>
-            <path d="M7.5 8.2v4.4a4.5 4.5 0 0 0 9 0V8.2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="16.6" cy="7.4" r="1.4" fill="#2563EB"/>
-          </svg>
-        </span>
+        <span class="brand-mark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="2.5" width="19" height="19" rx="6" fill="#0B0F19"/><path d="M7.5 8.2v4.4a4.5 4.5 0 0 0 9 0V8.2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/><circle cx="16.6" cy="7.4" r="1.4" fill="#2563EB"/></svg></span>
         <span class="brand-name">UseKit</span>
       </a>
-      <nav class="nav-links">
-        <a href="/">Home</a>
-        <a href="/?sort=top">Top Apps</a>
-        <a href="/#directory">Directory</a>
-      </nav>
-      <div class="nav-actions">
-        <a class="btn btn-dark btn-small" href="/">Explore Store</a>
-      </div>
+      <nav class="nav-links"><a href="/">Home</a><a href="/#directory">Directory</a><a href="/trending">Trending</a><a href="/my-tools">Official Tools</a><a href="/advertise">Advertise</a></nav>
     </div>
   </header>
-  <main class="tool-detail-main">
+  <main class="tp-main">
     <div class="container">
-      <a class="back-link" href="/#directory">← Back to directory</a>
-      <div class="tool-detail-card">
-        <div class="tool-detail-top">
-          <div class="tool-detail-icon" id="detailIcon">
-            <img src="${escapeHtml(logo)}" alt="${escapeHtml(tool.name)} logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
-            <span class="tool-icon-fallback" style="display:none;">${letter}</span>
-          </div>
-          <div class="tool-detail-meta">
-            <div class="eyebrow-row">
-              <span class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Web tool</span>
-              <span class="pill pill-blue">${escapeHtml(tool.category || 'Other')}</span>
-              ${tool.featured ? '<span class="pill pill-gold">Featured</span>' : ''}
-              ${tool.is_new ? '<span class="pill pill-cyan">New</span>' : ''}
-            </div>
-            <h1 class="tool-detail-title">${escapeHtml(tool.name)}</h1>
-            <p class="tool-detail-desc">${escapeHtml(tool.description || '')}</p>
-            <div class="tool-detail-tags">${tagChips}</div>
-            <div class="tool-detail-stats">
-              <span class="stat-chip"><span class="stat-label">Website</span> ${escapeHtml(domain)}</span>
-              <span class="stat-chip"><span class="stat-label">Launches</span> ${Number(tool.clicks || 0).toLocaleString()}</span>
-              <span class="stat-chip"><span class="stat-label">Platform</span> Web</span>
-            </div>
-          </div>
-          <div class="tool-detail-cta">
-            <a class="btn btn-dark btn-launch" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" id="launchBtn" data-tool-id="${escapeHtml(tool.id)}">Launch tool <span aria-hidden="true">↗</span></a>
-            <p class="muted small">Opens in a new tab. Free to use.</p>
-          </div>
+      <section class="tp-notfound">
+        <span class="tp-notfound-code">404</span>
+        <h1>We couldn't find “${readable}”</h1>
+        <p>This tool may have been renamed or removed from the catalog. Browse the directory to discover something just as useful.</p>
+        <div class="tp-notfound-actions">
+          <a class="btn btn-dark" href="/#directory">Browse all tools</a>
+          <a class="btn btn-soft" href="/trending">See what's trending</a>
         </div>
-      </div>
-      <div class="tool-detail-note">
-        <h2>About this tool</h2>
-        <p>${escapeHtml(tool.description || 'No description provided yet.')}</p>
-        <p class="muted">Listed on <a href="/" class="inline-link">UseKit</a>, the calm home for web tools. Discover more in the <a class="inline-link" href="/?category=${encodeURIComponent(tool.category || '')}">${escapeHtml(tool.category || 'directory')}</a> category.</p>
-      </div>
-      <div class="tool-detail-note creator-note">
-        <details class="embed-box" id="creatorEmbed">
-          <summary>
-            <span>Creator Embed Badge</span>
-            <span class="embed-summary-hint">Copy HTML badge</span>
-          </summary>
-          <div class="embed-box-body">
-            <div class="embed-preview">
-              <img src="${escapeHtml(badgeUrl)}" alt="Featured on UseKit — ${escapeHtml(tool.name)}" class="embed-preview-img" loading="lazy" decoding="async" />
-            </div>
-            <pre class="embed-snippet" id="ssrEmbedSnippet">${escapeHtml(embedSnippet)}</pre>
-            <div class="embed-actions">
-              <button class="btn btn-dark btn-small" id="ssrCopyEmbed" type="button">Copy HTML Badge</button>
-              <span class="muted small">Links back to ${escapeHtml(tool.name)} on UseKit.</span>
-            </div>
-          </div>
-        </details>
-      </div>
+      </section>
     </div>
   </main>
-  <footer class="site-footer simple-footer">
-    <div class="container footer-bottom">
-      <span>© ${new Date().getFullYear()} UseKit. Built for the web.</span>
-      <span class="muted">A curated directory of free web tools.</span>
+  <footer class="tp-footer">
+    <div class="container tp-footer-inner">
+      <div><strong>UseKit</strong><span class="tp-muted">Curated browser tools — open, compare, and get things done.</span></div>
+      <div class="tp-footer-links"><a href="${home}/#directory">Directory</a><a href="${home}/trending">Trending</a><a href="${home}/advertise">Advertise</a></div>
     </div>
   </footer>
-  <script>
-    (function(){
-      var btn = document.getElementById('launchBtn');
-      if(btn){
-        btn.addEventListener('click', function(){
-          var id = btn.getAttribute('data-tool-id');
-          var apiBase = ""; // same-origin for server-rendered tool pages
-      var clickUrl = (apiBase || '') + '/api/tools/' + id + '/click';
-      try { var sent = navigator.sendBeacon && navigator.sendBeacon(clickUrl, new Blob(['{}'], {type:'application/json'})); if(!sent) throw new Error('beacon_not_sent'); } catch(e) {
-            fetch(clickUrl, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}', credentials:'include', keepalive:true }).catch(function(){});
-          }
-        });
-      }
-      var copyBtn = document.getElementById('ssrCopyEmbed');
-      if (copyBtn) {
-        copyBtn.addEventListener('click', function(){
-          var pre = document.getElementById('ssrEmbedSnippet');
-          var text = pre ? pre.textContent : '';
-          function done(){ copyBtn.textContent = 'Copied ✓'; setTimeout(function(){ copyBtn.textContent = 'Copy HTML Badge'; }, 1800); }
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(done).catch(function(){ window.prompt('Copy HTML badge:', text); });
-          } else {
-            window.prompt('Copy HTML badge:', text);
-          }
-        });
-      }
-      if ('serviceWorker' in navigator && location.protocol === 'https:') {
-        window.addEventListener('load', function(){ navigator.serviceWorker.register('/sw.js').catch(function(){}); });
-      }
-    })();
-  </script>
 </body>
 </html>`;
 }
 
-app.get('/tool/:slug', async (req, res, next) => {
+app.get('/tool/:slug', async (req, res) => {
+  const slug = String(req.params.slug || '').trim();
+  const base = getBaseUrl(req);
   try {
-    const tool = await db.getToolBySlug(req.params.slug);
-    if (!tool || tool.status !== 'approved') return next();
-    const base = getBaseUrl(req);
+    const tool = await db.getToolBySlug(slug);
+    if (!tool || tool.status !== 'approved') {
+      res.status(404).set('Cache-Control', 'no-store');
+      return res.type('html').send(versionAssets(renderToolNotFoundPage(base, slug)));
+    }
+    const [allTools, reviewsRaw, user] = await Promise.all([
+      db.listTools({ status: 'approved' }).catch(() => []),
+      db.listReviewsByTool(tool.id).catch(() => []),
+      getAuthUser(req).catch(() => null)
+    ]);
+    const reviews = (Array.isArray(reviewsRaw) ? reviewsRaw : []).filter(r => !r.deleted_at);
+    const related = relatedToolsFor(tool, allTools, 4);
+    const html = toolPage.renderToolPage(tool, { baseUrl: base, related, reviews, user });
     res.set('Cache-Control', 'no-cache');
-    res.type('html').send(versionAssets(renderToolPage(tool, base)));
+    res.type('html').send(versionAssets(html));
   } catch (e) {
     console.error('Tool page error:', e);
-    next();
+    res.status(500).set('Cache-Control', 'no-store').type('html').send(versionAssets(renderToolNotFoundPage(base, slug)));
   }
 });
 
@@ -2236,6 +2367,32 @@ function startDiscoveryScheduler() {
 
 /* ----------------------------- Start ----------------------------- */
 
+// Non-blocking startup pass: fill logos for catalog tools that don't have one yet.
+// Runs at most once every 12h; set ENABLE_LOGO_BACKFILL=false to disable.
+function startLogoBackfill() {
+  if (String(process.env.ENABLE_LOGO_BACKFILL || 'true').toLowerCase() === 'false') return;
+  const timer = setTimeout(async () => {
+    try {
+      const missing = (await db.listTools({})).filter(t => !t.logo && t.url);
+      if (!missing.length) return;
+      const last = Number(await db.getSetting('logo_backfill_at') || 0);
+      if (last && Date.now() - last < 12 * 60 * 60 * 1000) return;
+      await db.setSetting('logo_backfill_at', String(Date.now()));
+      console.log(`[logos] Backfilling logos for ${missing.length} tools without one...`);
+      let remaining = missing.length;
+      for (let round = 0; round < 30 && remaining > 0; round++) {
+        const r = await fetchLogosForTools({ missingOnly: true, limit: 12 });
+        remaining = r.remaining;
+        console.log(`[logos] Batch ${round + 1}: ${r.updated} updated, ${r.failed} failed, ${remaining} remaining.`);
+        if (r.processed === 0 || r.updated === 0) break;
+      }
+    } catch (e) {
+      console.warn('[logos] Backfill skipped:', e.message);
+    }
+  }, 8000);
+  if (timer.unref) timer.unref();
+}
+
 function validateProductionConfig() {
   const warnings = [];
   if (IS_PROD) {
@@ -2270,6 +2427,7 @@ async function start() {
     console.log(`[server] UseKit running on http://localhost:${PORT} (db: ${db.mode})`);
     startHealthChecker();
     startDiscoveryScheduler();
+    startLogoBackfill();
   });
 }
 

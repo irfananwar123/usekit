@@ -313,9 +313,12 @@
     return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
+  function toolPath(tool) {
+    return `/tool/${encodeURIComponent(tool.slug || tool.id)}`;
+  }
+
   function toolPageUrl(tool) {
-    const base = apiBase() || window.location.origin;
-    return `${base}/tool/${encodeURIComponent(tool.slug || tool.id)}`;
+    return `${window.location.origin}${toolPath(tool)}`;
   }
 
   function badgeSvgUrl(tool) {
@@ -336,6 +339,8 @@
     const list = [];
     if (tool.logo) list.push(tool.logo);
     if (d) {
+      list.push(`https://logo.clearbit.com/${encodeURIComponent(d)}`);
+      list.push(`https://unavatar.io/${encodeURIComponent(d)}?fallback=false`);
       list.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=256`);
       list.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(d)}.ico`);
       list.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(d)}.png`);
@@ -935,7 +940,7 @@
     attachLogoFallbacks(root);
     qsa('[data-official-id]', root).forEach(card => {
       const id = card.dataset.officialId;
-      const open = () => openAppModal(id);
+      const open = () => navigateToTool(id);
       card.addEventListener('click', (e) => {
         if (e.target.closest('a')) return;
         if (e.target.closest('[data-official-open]')) { e.preventDefault(); e.stopPropagation(); open(); return; }
@@ -981,7 +986,7 @@
     qsa('[data-promo-open]', root).forEach(btn => btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      openAppModal(btn.dataset.promoOpen);
+      navigateToTool(btn.dataset.promoOpen);
     }));
     qsa('[data-promo-launch]', root).forEach(a => a.addEventListener('click', () => {
       trackLaunch(a.dataset.promoLaunch);
@@ -1643,7 +1648,7 @@
     }
 
     qsa('[data-bento-open]', body).forEach(el => {
-      const open = () => openAppModal(el.dataset.bentoOpen);
+      const open = () => navigateToTool(el.dataset.bentoOpen);
       el.addEventListener('click', open);
       el.addEventListener('keydown', (e) => {
         if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); }
@@ -1685,16 +1690,13 @@
             <span class="muted mono">${escapeHtml(domain)}</span>
           </div>
           <div class="featured-actions">
-            <button class="btn btn-dark btn-small" data-open-tool="${escapeHtml(tool.id)}">View tool</button>
+            <a class="btn btn-dark btn-small" href="${toolPath(tool)}">View tool</a>
             <a class="link-arrow" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-launch-id="${escapeHtml(tool.id)}">Launch <span aria-hidden="true">↗</span></a>
           </div>
         </div>
       </article>
     `;
     attachLogoFallbacks(wrap);
-    wrap.querySelectorAll('[data-open-tool]').forEach(btn => {
-      btn.addEventListener('click', () => openAppModal(tool.id));
-    });
     const launch = wrap.querySelector('[data-launch-id]');
     if (launch) launch.addEventListener('click', () => { trackLaunch(tool.id); addRecent(tool.id); });
   }
@@ -1927,7 +1929,7 @@
             <button class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-id="${escapeHtml(tool.id)}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(tool.name)}" aria-pressed="${pinned ? 'true' : 'false'}" title="${pinned ? 'Unpin' : 'Pin'}">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
             </button>
-            <button class="btn-open" data-open-tool="${escapeHtml(tool.id)}" type="button">Open <span aria-hidden="true">↗</span></button>
+            <a class="btn-open" href="${toolPath(tool)}">Open <span aria-hidden="true">↗</span></a>
           </div>
         </div>
       </article>
@@ -1950,7 +1952,7 @@
     qsa('[data-tool-id]', root).forEach(card => {
       const id = card.dataset.toolId;
       if (!id) return;
-      const open = () => openAppModal(id);
+      const open = () => navigateToTool(id);
       card.addEventListener('click', (e) => {
         if (e.target.closest('[data-pin-id]') || e.target.closest('[data-open-tool]') || e.target.closest('a') || e.target.closest('button:not([data-open-tool])')) {
           if (e.target.closest('[data-open-tool]')) { e.preventDefault(); e.stopPropagation(); open(); }
@@ -1964,7 +1966,7 @@
       });
     });
     qsa('[data-open-tool]', root).forEach(btn => {
-      btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAppModal(btn.dataset.openTool); });
+      btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); navigateToTool(btn.dataset.openTool); });
     });
   }
 
@@ -2870,7 +2872,7 @@
         label: t.name,
         sub: `${t.category} · ${pricingLabel(t)}${t.no_login ? ' · No login' : ''}`,
         glyph: (t.name || '?').trim().charAt(0).toUpperCase(),
-        run: () => { closePalette(); openAppModal(t.id); }
+        run: () => { closePalette(); navigateToTool(t.id); }
       });
     });
 
@@ -3566,7 +3568,7 @@
         ${!matches.length ? `<button class="drop-suggestion" data-drop-search="${escapeHtml(terms.join(' '))}" type="button">Search “${escapeHtml(terms.join(' '))}” in the directory</button>` : ''}
       </div>
     `;
-    qsa('[data-drop-open]', wrap).forEach(btn => btn.addEventListener('click', () => openAppModal(btn.dataset.dropOpen)));
+    qsa('[data-drop-open]', wrap).forEach(btn => btn.addEventListener('click', () => navigateToTool(btn.dataset.dropOpen)));
     qsa('[data-drop-search]', wrap).forEach(btn => btn.addEventListener('click', () => {
       if ($('searchInput')) { $('searchInput').value = btn.dataset.dropSearch; setSearch(btn.dataset.dropSearch); }
       scrollToSection('directory');
@@ -4254,6 +4256,942 @@
   }
 
   // ----------------------------- Init -----------------------------
+  // ----------------------------- Full-page tool route (/tool/:slug) -----------------------------
+  // The same `.tp-*` markup that tool-page.js renders on Express is built here
+  // for static hosts (InfinityFree), where /tool/:slug is rewritten to index.html.
+  function clientClip(str, max) {
+    const s = String(str == null ? '' : str).trim();
+    return s.length > max ? s.slice(0, max - 1).trimEnd() + '…' : s;
+  }
+
+  function clientStars(avg) {
+    const full = Math.max(0, Math.min(5, Math.round(Number(avg || 0))));
+    return '★'.repeat(full) + '☆'.repeat(5 - full);
+  }
+
+  function clientTrustScore(tool) {
+    let score = 42;
+    try { if (new URL(String(tool.url || '')).protocol === 'https:') score += 18; } catch { /* no URL */ }
+    if (tool.no_login) score += 8;
+    if (tool.no_watermark) score += 7;
+    const uptime = String(tool.uptime_status || 'unknown');
+    if (uptime === 'online') score += 15;
+    else if (uptime === 'slow') score += 6;
+    else if (uptime === 'offline') score -= 12;
+    else score += 2;
+    if (tool.open_source) score += 4;
+    if (String(tool.pricing || 'free') === 'free') score += 3;
+    return Math.max(0, Math.min(100, Math.round(score)));
+  }
+
+  function clientHumanTag(tag) {
+    return String(tag || '').replace(/[-_]+/g, ' ').trim();
+  }
+
+  function clientReviewDate(value) {
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  function clientTpHighlights(tool) {
+    const domain = domainFromUrl(tool.url);
+    const pricing = pricingClass(tool);
+    const items = [];
+    if (tool.no_login) items.push({ title: 'No signup wall', body: 'Open the site and start working right away — no account needed for basic use.' });
+    else items.push({ title: 'Save your work', body: 'Create a free account to keep projects, history, and preferences in sync.' });
+    if (pricing === 'free') items.push({ title: 'Free to use', body: `${tool.free_limit || 'Free plan'} — no credit card required.` });
+    else if (pricing === 'freemium') items.push({ title: 'Free tier available', body: `Start free: ${tool.free_limit || 'core features are free to try'}.` });
+    else items.push({ title: 'Paid plan', body: 'A paid subscription is required for full access.' });
+    if (tool.no_watermark) items.push({ title: 'Clean results', body: 'No forced watermark or branded overlay on your exports.' });
+    else items.push({ title: 'Export options', body: 'Some free exports may include a watermark or usage limit.' });
+    if (tool.open_source) items.push({ title: 'Open source', body: 'The source code is publicly available to inspect or self-host.' });
+    else items.push({ title: 'Runs in your browser', body: `Open ${domain || 'the site'} on desktop, tablet, or phone — nothing to install.` });
+    return items.slice(0, 4);
+  }
+
+  function clientTpUseCases(tool) {
+    const tags = (tool.tags || []).map(clientHumanTag).filter(Boolean);
+    const name = tool.name || 'This tool';
+    const out = [];
+    if (tool.description) out.push({ title: 'What it does', body: tool.description });
+    if (tags.length) {
+      out.push({
+        title: 'Best for',
+        body: `Practical ${tags.slice(0, 3).join(', ')} tasks when you need results quickly without installing desktop software.`
+      });
+    }
+    out.push({
+      title: 'How to use it',
+      body: `Open ${name} in a browser tab, sign in only if you need saved work, and export or share your result when finished.`
+    });
+    if (tool.is_my_tool) out.push({ title: 'Official UseKit tool', body: 'Built and maintained by the UseKit team and offered to every visitor without an account.' });
+    return out.slice(0, 3);
+  }
+
+  function clientTpFaqs(tool) {
+    const name = tool.name || 'This tool';
+    const pricing = pricingClass(tool);
+    const limit = tool.free_limit ? ` (${tool.free_limit})` : '';
+    const pricingAnswer = pricing === 'free'
+      ? `Yes. ${name} is listed as free to use${limit}. No credit card is required to get started.`
+      : pricing === 'freemium'
+        ? `${name} has a free plan${limit}, with optional paid upgrades for heavier use.`
+        : `${name} is a paid tool; check the official website for current pricing and trials.`;
+    const loginAnswer = tool.no_login
+      ? `No account is required for the core browser experience. Some optional features may ask you to sign in.`
+      : `${name} may ask you to create an account to save your work or unlock all features.`;
+    const tags = (tool.tags || []).map(clientHumanTag).filter(Boolean);
+    return [
+      { q: `Is ${name} free to use?`, a: pricingAnswer },
+      { q: `Do I need an account to use ${name}?`, a: loginAnswer },
+      {
+        q: `What is ${name} best for?`,
+        a: `${clientClip(tool.description || `${name} is a browser-based web tool.`, 220)}${tags.length ? ` Commonly used for ${tags.slice(0, 4).join(', ')}.` : ''}`
+      },
+      {
+        q: `Does ${name} add a watermark?`,
+        a: tool.no_watermark ? 'No — the listing notes no forced watermark on standard results.' : 'Free exports may include a watermark depending on the plan.'
+      },
+      {
+        q: `Can I use ${name} on mobile?`,
+        a: `Yes. ${name} runs in the browser at ${domainFromUrl(tool.url) || 'its website'}, so it works on phones, tablets, and desktop without an install.`
+      }
+    ];
+  }
+
+  function clientTpReviewCard(rev) {
+    const initial = escapeHtml(String(rev.user_name || 'U').trim().charAt(0).toUpperCase() || 'U');
+    const dateLabel = clientReviewDate(rev.created_at) || (window.TFReviews ? window.TFReviews.timeAgo(rev.created_at) : '');
+    const verified = rev.baseline ? '' : '<span class="tp-verified">Verified</span>';
+    const helpful = Number(rev.helpful_count || 0);
+    const helpfulBtn = rev.baseline
+      ? `<span class="tp-helpful-static">Helpful (${helpful})</span>`
+      : `<button class="tp-helpful-btn" type="button" data-tp-helpful="${escapeHtml(rev.id || '')}">Helpful (<span>${helpful}</span>)</button>`;
+    const rating = Math.max(1, Math.min(5, Number(rev.rating || 5)));
+    return `
+      <article class="tp-review-card">
+        <div class="tp-review-head">
+          <span class="tp-review-avatar" aria-hidden="true">${initial}</span>
+          <div class="tp-review-author">
+            <strong>${escapeHtml(rev.user_name || 'UseKit member')} ${verified}</strong>
+            <span>${escapeHtml(dateLabel)}</span>
+          </div>
+          <span class="tp-review-stars" aria-label="${rating} out of 5 stars">${clientStars(rating)}</span>
+        </div>
+        <p class="tp-review-text">${escapeHtml(rev.comment || '')}</p>
+        <div class="tp-review-foot">${helpfulBtn}</div>
+      </article>
+    `;
+  }
+
+  function clientRelatedTools(tool, limit = 4) {
+    const baseTags = new Set((tool.tags || []).map(t => String(t).toLowerCase()));
+    const seen = new Set([tool.id]);
+    const pool = [];
+    for (const t of [...(state.officialTools || []), ...state.tools]) {
+      if (!t || seen.has(t.id)) continue;
+      seen.add(t.id);
+      pool.push(t);
+    }
+    return pool
+      .map(t => {
+        let score = 0;
+        if (t.category && t.category === tool.category) score += 3;
+        score += (t.tags || []).filter(tag => baseTags.has(String(tag).toLowerCase())).length;
+        return { t, score };
+      })
+      .filter(x => x.score > 0)
+      .sort((a, b) =>
+        (Number(b.t.is_my_tool) - Number(a.t.is_my_tool))
+        || (b.score - a.score)
+        || (Number(b.t.trending_score || 0) - Number(a.t.trending_score || 0))
+        || (Number(b.t.clicks || 0) - Number(a.t.clicks || 0)))
+      .slice(0, limit)
+      .map(x => x.t);
+  }
+
+  function clientRelatedHtml(related, current) {
+    const items = (Array.isArray(related) ? related : []).filter(t => t && t.id !== current.id).slice(0, 4);
+    if (!items.length) {
+      return '<p class="tp-muted">More tools are added every week. Browse the full directory to explore alternatives.</p>';
+    }
+    return items.map(t => {
+      const logo = logoCandidates(t)[0] || '';
+      const letter = escapeHtml((t.name || '?').charAt(0).toUpperCase());
+      const domain = domainFromUrl(t.url);
+      return `
+        <a class="tp-related-item" href="/tool/${encodeURIComponent(t.slug || t.id)}">
+          <span class="tp-related-logo">
+            ${logo ? `<img src="${escapeHtml(logo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';">` : ''}
+            <span class="tp-related-letter" style="${logo ? 'display:none' : ''}">${letter}</span>
+          </span>
+          <span class="tp-related-copy">
+            <strong>${escapeHtml(t.name)}</strong>
+            <span>${escapeHtml(t.category || 'Other')}${domain ? ` · ${escapeHtml(domain)}` : ''}</span>
+          </span>
+          <span class="tp-related-arrow" aria-hidden="true">→</span>
+        </a>
+      `;
+    }).join('');
+  }
+
+  function clientToolPageChrome(innerHtml) {
+    return `
+      <header class="site-header scrolled tp-header" id="tpSiteHeader">
+        <div class="container nav-wrap">
+          <a class="brand" href="/" aria-label="UseKit home">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <rect x="2.5" y="2.5" width="19" height="19" rx="6" fill="#0B0F19"/>
+                <path d="M7.5 8.2v4.4a4.5 4.5 0 0 0 9 0V8.2" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+                <circle cx="16.6" cy="7.4" r="1.4" fill="#2563EB"/>
+              </svg>
+            </span>
+            <span class="brand-name">UseKit</span>
+          </a>
+          <button class="mobile-nav-toggle" id="tpMobileNavToggle" aria-label="Open menu" aria-expanded="false" aria-controls="tpMainNav">
+            <span></span><span></span>
+          </button>
+          <nav class="nav-links" id="tpMainNav">
+            <a href="/">Home</a>
+            <a href="/#directory">Directory</a>
+            <a href="/trending">Trending</a>
+            <a href="/my-tools">Official Tools</a>
+            <a href="/advertise">Advertise</a>
+          </nav>
+          <div class="nav-actions">
+            <a class="btn btn-soft btn-small" href="/#directory">Browse all tools</a>
+          </div>
+        </div>
+      </header>
+      ${innerHtml}
+      <footer class="tp-footer">
+        <div class="container tp-footer-inner">
+          <div>
+            <strong>UseKit</strong>
+            <span class="tp-muted">Curated browser tools — open, compare, and get things done.</span>
+          </div>
+          <div class="tp-footer-links">
+            <a href="/#directory">Directory</a>
+            <a href="/trending">Trending</a>
+            <a href="/start">Start page</a>
+            <a href="/advertise">Advertise</a>
+            <a href="/sitemap.xml">Sitemap</a>
+          </div>
+        </div>
+      </footer>
+    `;
+  }
+
+  function clientToolPageHtml(tool, related) {
+    const name = tool.name || 'Web tool';
+    const slug = tool.slug || tool.id;
+    const domain = domainFromUrl(tool.url);
+    const desc = clientClip(
+      tool.description || `Discover ${name} on UseKit — a curated browser tool you can open in one click.`,
+      170
+    );
+    const tagList = (Array.isArray(tool.tags) ? tool.tags : []).filter(Boolean);
+    const pricing = pricingClass(tool);
+    const pricingText = pricingLabel(tool);
+    const r = ratingForTool(tool);
+    const trustScore = clientTrustScore(tool);
+    const logoList = logoCandidates(tool);
+    const logo = logoList[0] || `${location.origin}/icon-512.png`;
+    const letter = escapeHtml(String(name).trim().charAt(0).toUpperCase() || '?');
+    const badgeBase = apiBase() || location.origin;
+    const badgeUrl = `${badgeBase}/badge/${encodeURIComponent(slug)}.svg`;
+    const pageUrl = `${location.origin}/tool/${encodeURIComponent(slug)}`;
+    const embedSnippet = `<a href="${pageUrl}" target="_blank" rel="noopener" title="Featured on UseKit">\n  <img src="${badgeUrl}" alt="Featured on UseKit — ${String(name).replace(/"/g, '&quot;')}" height="40" />\n</a>`;
+    const screenshotUrl = `https://api.microlink.io/?url=${encodeURIComponent(tool.url)}&screenshot=true&meta=false&embed=screenshot.url`;
+    const faqs = clientTpFaqs(tool);
+    const highlights = clientTpHighlights(tool);
+    const useCases = clientTpUseCases(tool);
+
+    const tagChips = tagList.map(t => `<a class="tp-tag" href="/tag/${encodeURIComponent(t)}">#${escapeHtml(t)}</a>`).join('');
+    const highlightsHtml = highlights.map(h => `
+      <div class="tp-highlight">
+        <span class="tp-highlight-check" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="m5 12.5 4.2 4.2L19 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <div><strong>${escapeHtml(h.title)}</strong><p>${escapeHtml(h.body)}</p></div>
+      </div>
+    `).join('');
+    const useCasesHtml = useCases.map(u => `
+      <div class="tp-usecase">
+        <h3>${escapeHtml(u.title)}</h3>
+        <p>${escapeHtml(u.body)}</p>
+      </div>
+    `).join('');
+    const faqHtml = faqs.map((f, i) => `
+      <details class="tp-faq" ${i === 0 ? 'open' : ''}>
+        <summary>${escapeHtml(f.q)}<span class="tp-faq-plus" aria-hidden="true"></span></summary>
+        <p>${escapeHtml(f.a)}</p>
+      </details>
+    `).join('');
+    const reviewsHtml = r.reviews.slice(0, 10).map(clientTpReviewCard).join('');
+    const reviewFormHtml = state.user
+      ? `
+        <form class="tp-review-form" id="tpReviewForm" novalidate>
+          <h3>Share your experience with ${escapeHtml(name)}</h3>
+          <div class="tp-star-picker" id="tpStarPicker" role="radiogroup" aria-label="Choose rating">
+            ${[1, 2, 3, 4, 5].map(n => `<button type="button" class="tp-star-pick active" data-star="${n}" aria-label="${n} star${n > 1 ? 's' : ''}">★</button>`).join('')}
+          </div>
+          <input type="hidden" name="rating" id="tpReviewRating" value="5" />
+          <div class="tp-review-form-row">
+            <textarea class="tp-textarea" id="tpReviewComment" rows="2" maxlength="1000" placeholder="What did you like? How did it help your workflow?" required></textarea>
+            <button class="btn btn-dark" id="tpReviewSubmit" type="submit">Post review</button>
+          </div>
+          <p class="tp-form-note" id="tpReviewFeedback" aria-live="polite"></p>
+        </form>
+      `
+      : `
+        <div class="tp-review-signin">
+          <p>Have you used ${escapeHtml(name)}? Sign in and share what worked for you.</p>
+          <a class="btn btn-dark btn-small" href="/?auth=login" data-tp-signin>Sign in to write a review</a>
+        </div>
+      `;
+    const relatedHtml = clientRelatedHtml(related, tool);
+
+    const mainHtml = `
+      <main class="tp-main">
+        <div class="container">
+          <nav class="tp-crumbs" aria-label="Breadcrumb">
+            <a href="/">Home</a>
+            <span aria-hidden="true">/</span>
+            <a href="/category/${encodeURIComponent(tool.category || 'Other')}">${escapeHtml(tool.category || 'Other')}</a>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page">${escapeHtml(name)}</span>
+          </nav>
+
+          <section class="tp-hero">
+            <div class="tp-hero-main">
+              <div class="tp-identity">
+                <div class="tp-logo" data-logo-wrap>
+                  <img src="${escapeHtml(logo)}" alt="${escapeHtml(name)} logo" width="80" height="80" loading="eager" decoding="async" referrerpolicy="no-referrer"
+                    data-logo-candidates="${escapeHtml(encodeURIComponent(JSON.stringify(logoList.slice(1))))}" data-logo-index="0" />
+                  <span class="tool-icon-fallback" style="display:none">${letter}</span>
+                </div>
+                <div class="tp-identity-copy">
+                  <div class="tp-kicker">
+                    <a href="/category/${encodeURIComponent(tool.category || 'Other')}">${escapeHtml(tool.category || 'Other')}</a>
+                    <span class="tp-dot" aria-hidden="true"></span>
+                    <span>Curated web tool</span>
+                    ${tool.is_verified_maker ? '<span class="tp-pill tp-pill-verified">Verified maker</span>' : ''}
+                    ${tool.is_my_tool ? '<span class="tp-pill tp-pill-official">Official</span>' : ''}
+                    ${tool.is_new ? '<span class="tp-pill tp-pill-new">New</span>' : ''}
+                  </div>
+                  <h1>${escapeHtml(name)}</h1>
+                  <p class="tp-tagline">${escapeHtml(tool.description || `A browser-based tool listed on UseKit.`)}</p>
+                </div>
+              </div>
+
+              <div class="tp-proof-row">
+                <div class="tp-proof">
+                  <span class="tp-proof-label">Community rating</span>
+                  <span class="tp-proof-value"><span class="tp-stars" aria-hidden="true">★</span> ${r.avg.toFixed(1)} <span class="tp-muted">(${Number(r.count).toLocaleString('en-US')} ratings)</span></span>
+                </div>
+                <div class="tp-proof">
+                  <span class="tp-proof-label">Launches</span>
+                  <span class="tp-proof-value">${Number(tool.clicks || 0).toLocaleString('en-US')}</span>
+                </div>
+                <div class="tp-proof">
+                  <span class="tp-proof-label">Trust score</span>
+                  <span class="tp-proof-value">${trustScore}<span class="tp-muted">/100</span></span>
+                </div>
+                <div class="tp-proof">
+                  <span class="tp-proof-label">Pricing</span>
+                  <span class="tp-proof-value">${escapeHtml(pricingText)}</span>
+                </div>
+              </div>
+
+              <div class="tp-tags">${tagChips}</div>
+            </div>
+
+            <aside class="tp-launch-card" aria-label="Open ${escapeHtml(name)}">
+              <div class="tp-launch-status"><span class="tp-live-dot" aria-hidden="true"></span> Listed at <strong>${escapeHtml(domain || 'external site')}</strong></div>
+              <a class="btn btn-dark tp-launch-btn" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-tp-launch>
+                Open ${escapeHtml(name)} <span aria-hidden="true">↗</span>
+              </a>
+              <p class="tp-launch-note">${pricing === 'free' ? 'Free to use' : pricing === 'freemium' ? 'Free tier available' : 'Paid tool'}${tool.no_login ? ' · No signup needed' : ''} · Opens in a new tab</p>
+              <div class="tp-launch-actions">
+                <button class="tp-icon-btn" type="button" data-tp-copy="${escapeHtml(pageUrl)}" title="Copy link" aria-label="Copy link">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" stroke="currentColor" stroke-width="1.7"/></svg>
+                  <span class="tp-btn-label">Copy link</span>
+                </button>
+                <button class="tp-icon-btn" type="button" data-tp-share title="Share tool" aria-label="Share tool">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="18" cy="5" r="2.5" stroke="currentColor" stroke-width="1.7"/><circle cx="6" cy="12" r="2.5" stroke="currentColor" stroke-width="1.7"/><circle cx="18" cy="19" r="2.5" stroke="currentColor" stroke-width="1.7"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4" stroke="currentColor" stroke-width="1.7"/></svg>
+                  <span class="tp-btn-label">Share</span>
+                </button>
+                <button class="tp-icon-btn" type="button" data-tp-report title="Report a broken link" aria-label="Report a broken link">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 21V4m0 0h11l-2 4 2 4H5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span class="tp-btn-label">Report</span>
+                </button>
+              </div>
+              <dl class="tp-facts">
+                <div><dt>Category</dt><dd><a href="/category/${encodeURIComponent(tool.category || 'Other')}">${escapeHtml(tool.category || 'Other')}</a></dd></div>
+                <div><dt>Free limit</dt><dd>${escapeHtml(tool.free_limit || '100% Free')}</dd></div>
+                <div><dt>Login required</dt><dd>${tool.no_login ? 'No' : 'Yes'}</dd></div>
+                <div><dt>Watermark</dt><dd>${tool.no_watermark ? 'None' : 'Possible'}</dd></div>
+                <div><dt>Open source</dt><dd>${tool.open_source ? 'Yes' : 'No'}</dd></div>
+              </dl>
+            </aside>
+          </section>
+
+          <div class="tp-layout">
+            <div class="tp-content">
+              <section class="tp-panel">
+                <div class="tp-panel-head">
+                  <div>
+                    <span class="tp-section-kicker">Overview</span>
+                    <h2>Why ${escapeHtml(name)} is on UseKit</h2>
+                  </div>
+                </div>
+                <p class="tp-lead">${escapeHtml(tool.description || `${name} is a browser-based tool designed to help you get work done faster without installing software.`)}</p>
+                <div class="tp-highlights">${highlightsHtml}</div>
+              </section>
+
+              <section class="tp-panel">
+                <div class="tp-panel-head">
+                  <div>
+                    <span class="tp-section-kicker">At a glance</span>
+                    <h2>What you can do with ${escapeHtml(name)}</h2>
+                  </div>
+                </div>
+                <div class="tp-usecases">${useCasesHtml}</div>
+              </section>
+
+              <section class="tp-panel tp-preview-panel">
+                <div class="tp-panel-head">
+                  <div>
+                    <span class="tp-section-kicker">Live preview</span>
+                    <h2>A look inside ${escapeHtml(name)}</h2>
+                  </div>
+                  <a class="tp-text-link" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-tp-launch>Open live site ↗</a>
+                </div>
+                <div class="tp-browser">
+                  <div class="tp-browser-bar">
+                    <span class="tp-browser-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="tp-browser-url">${escapeHtml(domain || tool.url)}</span>
+                  </div>
+                  <div class="tp-browser-body">
+                    <div class="tp-browser-fallback">
+                      <strong>${escapeHtml(name)}</strong>
+                      <span>${escapeHtml(domain || 'Visit the official site to explore the app.')}</span>
+                      <a class="btn btn-dark btn-small" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-tp-launch>Open ${escapeHtml(name)} ↗</a>
+                    </div>
+                    <img src="${escapeHtml(screenshotUrl)}" alt="Preview of ${escapeHtml(name)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" id="tpPreviewImg" />
+                  </div>
+                </div>
+              </section>
+
+              <section class="tp-panel" id="tpFaq">
+                <div class="tp-panel-head">
+                  <div>
+                    <span class="tp-section-kicker">FAQ</span>
+                    <h2>Questions about ${escapeHtml(name)}</h2>
+                  </div>
+                </div>
+                <div class="tp-faq-list">${faqHtml}</div>
+              </section>
+
+              <section class="tp-panel tp-reviews-panel" id="tpReviews">
+                <div class="tp-panel-head">
+                  <div>
+                    <span class="tp-section-kicker">Community</span>
+                    <h2>Ratings &amp; reviews</h2>
+                  </div>
+                  <div class="tp-rating-summary">
+                    <strong>${r.avg.toFixed(1)}</strong>
+                    <span class="tp-stars" aria-hidden="true">★★★★★</span>
+                    <span class="tp-muted">${Number(r.count).toLocaleString('en-US')} ratings</span>
+                  </div>
+                </div>
+                <div class="tp-reviews-list" id="tpReviewsList">${reviewsHtml || '<p class="tp-muted">No reviews yet. Be the first to share your experience.</p>'}</div>
+                ${reviewFormHtml}
+              </section>
+            </div>
+
+            <aside class="tp-sidebar">
+              <section class="tp-side-card">
+                <h3>Similar tools</h3>
+                <div class="tp-related-list">${relatedHtml}</div>
+                <a class="tp-side-link" href="/category/${encodeURIComponent(tool.category || 'Other')}">Browse all ${escapeHtml(tool.category || 'tools')} tools →</a>
+              </section>
+
+              <section class="tp-side-card">
+                <h3>Creator badge</h3>
+                <p class="tp-muted">Add this badge to your website to show ${escapeHtml(name)} is featured on UseKit.</p>
+                <div class="tp-badge-preview"><img src="${escapeHtml(badgeUrl)}" alt="Featured on UseKit — ${escapeHtml(name)}" height="40" loading="lazy" /></div>
+                <pre class="tp-embed-snippet" id="tpEmbedSnippet">${escapeHtml(embedSnippet)}</pre>
+                <button class="btn btn-soft btn-small" type="button" id="tpCopyEmbed">Copy HTML badge</button>
+              </section>
+
+              <section class="tp-side-card tp-side-card-quiet">
+                <h3>Know a better tool?</h3>
+                <p class="tp-muted">Suggestions are reviewed by the UseKit team. Advertisers can also promote a listing.</p>
+                <a class="btn btn-ghost btn-small" href="/advertise">Suggest or promote →</a>
+              </section>
+            </aside>
+          </div>
+        </div>
+      </main>
+    `;
+    return clientToolPageChrome(mainHtml);
+  }
+
+  function clientToolNotFoundHtml(slug) {
+    const readable = escapeHtml(String(slug || '').replace(/[-_]+/g, ' ').trim() || 'this tool');
+    return clientToolPageChrome(`
+      <main class="tp-main">
+        <div class="container">
+          <section class="tp-notfound">
+            <span class="tp-notfound-code">404</span>
+            <h1>We couldn't find “${readable}”</h1>
+            <p>This tool may have been renamed or removed from the catalog. Browse the directory to discover something just as useful.</p>
+            <div class="tp-notfound-actions">
+              <a class="btn btn-dark" href="/#directory">Browse all tools</a>
+              <a class="btn btn-soft" href="/trending">See what's trending</a>
+            </div>
+          </section>
+        </div>
+      </main>
+    `);
+  }
+
+  function setMetaTag(attr, key, content) {
+    let el = document.head.querySelector(`meta[${attr}="${key}"]`);
+    if (!el) {
+      el = document.createElement('meta');
+      el.setAttribute(attr, key);
+      document.head.appendChild(el);
+    }
+    el.setAttribute('content', content || '');
+  }
+
+  function setCanonicalLink(href) {
+    let el = document.head.querySelector('link[rel="canonical"]');
+    if (!el) {
+      el = document.createElement('link');
+      el.setAttribute('rel', 'canonical');
+      document.head.appendChild(el);
+    }
+    if (href) el.setAttribute('href', href);
+    else el.removeAttribute('href');
+  }
+
+  function applyToolPageSeo(tool) {
+    setMetaTag('name', 'robots', tool ? 'index,follow,max-image-preview:large' : 'noindex,follow');
+    if (!tool) {
+      document.title = 'Tool not found — UseKit';
+      setMetaTag('name', 'description', 'The requested tool could not be found on UseKit.');
+      setCanonicalLink('');
+      const old = document.getElementById('tpJsonLd');
+      if (old) old.remove();
+      return;
+    }
+    const name = tool.name || 'Web tool';
+    const slug = tool.slug || tool.id;
+    const r = ratingForTool(tool);
+    const desc = clientClip(
+      tool.description || `Discover ${name} on UseKit — a curated browser tool you can open in one click.`,
+      170
+    );
+    const tagList = (Array.isArray(tool.tags) ? tool.tags : []).filter(Boolean);
+    const pricing = pricingClass(tool);
+    const pageUrl = `${location.origin}/tool/${encodeURIComponent(slug)}`;
+    const logo = logoCandidates(tool)[0] || `${location.origin}/icon-512.png`;
+    const title = `${name} — Features, Pricing & Alternatives | UseKit`;
+    const keywords = [...new Set([name, tool.category || '', ...tagList, `${name} free`, `${name} online`, `${name} alternatives`])]
+      .filter(Boolean).join(', ');
+    document.title = title;
+    setMetaTag('name', 'description', desc);
+    setMetaTag('name', 'keywords', keywords);
+    setMetaTag('property', 'og:type', 'website');
+    setMetaTag('property', 'og:site_name', 'UseKit');
+    setMetaTag('property', 'og:title', title);
+    setMetaTag('property', 'og:description', desc);
+    setMetaTag('property', 'og:url', pageUrl);
+    setMetaTag('property', 'og:image', logo);
+    setMetaTag('name', 'twitter:card', 'summary_large_image');
+    setMetaTag('name', 'twitter:title', title);
+    setMetaTag('name', 'twitter:description', desc);
+    setMetaTag('name', 'twitter:image', logo);
+    setCanonicalLink(pageUrl);
+
+    const faqs = clientTpFaqs(tool);
+    const graph = [
+      {
+        '@type': 'WebApplication',
+        '@id': `${pageUrl}#app`,
+        name,
+        url: tool.url,
+        description: tool.description || desc,
+        applicationCategory: tool.category || 'WebApplication',
+        operatingSystem: 'Web',
+        browserRequirements: 'Requires JavaScript. Works in modern browsers.',
+        image: logo,
+        featureList: tagList.length ? tagList : undefined,
+        aggregateRating: {
+          '@type': 'AggregateRating',
+          ratingValue: Number(r.avg.toFixed(1)),
+          ratingCount: Number(r.count),
+          bestRating: 5,
+          worstRating: 1
+        },
+        offers: { '@type': 'Offer', price: pricing === 'free' ? '0' : undefined, priceCurrency: 'USD', availability: 'https://schema.org/InStock' },
+        publisher: { '@type': 'Organization', name: 'UseKit', url: `${location.origin}/` }
+      },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${location.origin}/` },
+          { '@type': 'ListItem', position: 2, name: tool.category || 'Directory', item: `${location.origin}/category/${encodeURIComponent(tool.category || 'Other')}` },
+          { '@type': 'ListItem', position: 3, name, item: pageUrl }
+        ]
+      },
+      {
+        '@type': 'FAQPage',
+        mainEntity: faqs.map(f => ({
+          '@type': 'Question',
+          name: f.q,
+          acceptedAnswer: { '@type': 'Answer', text: f.a }
+        }))
+      }
+    ];
+    let ld = document.getElementById('tpJsonLd');
+    if (!ld) {
+      ld = document.createElement('script');
+      ld.type = 'application/ld+json';
+      ld.id = 'tpJsonLd';
+      document.head.appendChild(ld);
+    }
+    ld.textContent = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(/</g, '\\u003c');
+  }
+
+  function bindClientToolNav(root = document) {
+    const toggle = root.querySelector('#tpMobileNavToggle');
+    const nav = root.querySelector('#tpMainNav');
+    if (toggle && nav) toggle.addEventListener('click', () => {
+      const open = nav.classList.toggle('open');
+      toggle.setAttribute('aria-expanded', String(open));
+    });
+  }
+
+  function bindToolPageScrollSpy(root = document) {
+    const links = Array.from(root.querySelectorAll('[data-tp-jump]'));
+    const sections = links
+      .map(a => root.querySelector('#' + a.getAttribute('data-tp-jump')))
+      .filter(Boolean);
+    if (!links.length || !sections.length) return;
+    let ticking = false;
+    const update = () => {
+      ticking = false;
+      let current = sections[0];
+      sections.forEach((section) => {
+        if (section.getBoundingClientRect().top - 150 <= 0) current = section;
+      });
+      links.forEach(a => a.classList.toggle('is-active', a.getAttribute('data-tp-jump') === current.id));
+    };
+    const queue = () => {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(update);
+    };
+    window.addEventListener('scroll', queue, { passive: true });
+    window.addEventListener('resize', queue, { passive: true });
+    update();
+  }
+
+  function bindClientToolPage(tool) {
+    const root = $('toolPageRoot');
+    if (!root) return;
+    // The cross-origin SSR fetch may not carry the API session cookie, so the
+    // server can render a sign-in prompt even when this browser is logged in.
+    // Swap in the review form locally in that case.
+    if (state.user && !root.querySelector('#tpReviewForm')) {
+      const signin = root.querySelector('.tp-review-signin');
+      if (signin) {
+        signin.outerHTML = `
+          <form class="tp-review-form" id="tpReviewForm" novalidate>
+            <h3>Share your experience with ${escapeHtml(tool.name || 'this tool')}</h3>
+            <div class="tp-star-picker" id="tpStarPicker" role="radiogroup" aria-label="Choose rating">
+              ${[1, 2, 3, 4, 5].map(n => `<button type="button" class="tp-star-pick active" data-star="${n}" aria-label="${n} star${n > 1 ? 's' : ''}">★</button>`).join('')}
+            </div>
+            <input type="hidden" name="rating" id="tpReviewRating" value="5" />
+            <div class="tp-review-form-row">
+              <textarea class="tp-textarea" id="tpReviewComment" rows="2" maxlength="1000" placeholder="What did you like? How did it help your workflow?" required></textarea>
+              <button class="btn btn-dark" id="tpReviewSubmit" type="submit">Post review</button>
+            </div>
+            <p class="tp-form-note" id="tpReviewFeedback" aria-live="polite"></p>
+          </form>`;
+      }
+    }
+    bindClientToolNav(root);
+    bindToolPageScrollSpy(root);
+    attachLogoFallbacks(root);
+    const pageUrl = `${location.origin}/tool/${encodeURIComponent(tool.slug || tool.id)}`;
+
+    qsa('[data-tp-launch]', root).forEach(el => el.addEventListener('click', () => {
+      trackLaunch(tool.id);
+      addRecent(tool.id);
+    }));
+
+    const copyBtn = root.querySelector('[data-tp-copy]');
+    if (copyBtn) copyBtn.addEventListener('click', async () => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(pageUrl);
+        else window.prompt('Copy link:', pageUrl);
+        const label = copyBtn.querySelector('.tp-btn-label');
+        if (label) {
+          const old = label.textContent;
+          label.textContent = 'Copied';
+          setTimeout(() => { label.textContent = old; }, 1600);
+        }
+      } catch { window.prompt('Copy link:', pageUrl); }
+    });
+
+    const shareBtn = root.querySelector('[data-tp-share]');
+    if (shareBtn) shareBtn.addEventListener('click', async () => {
+      const shareData = { title: document.title, text: (tool.description || '').slice(0, 180), url: pageUrl };
+      if (navigator.share) { try { await navigator.share(shareData); } catch { /* cancelled */ } return; }
+      try {
+        await navigator.clipboard.writeText(pageUrl);
+        const label = shareBtn.querySelector('.tp-btn-label');
+        if (label) {
+          const old = label.textContent;
+          label.textContent = 'Copied';
+          setTimeout(() => { label.textContent = old; }, 1600);
+        }
+        showToast('Link copied — ready to share.', 'success');
+      } catch { window.prompt('Copy link:', pageUrl); }
+    });
+
+    const reportBtn = root.querySelector('[data-tp-report]');
+    if (reportBtn) reportBtn.addEventListener('click', () => reportTool(tool.id));
+
+    const embedBtn = root.querySelector('#tpCopyEmbed');
+    const embedPre = root.querySelector('#tpEmbedSnippet');
+    if (embedPre && tool.name) embedPre.textContent = embedSnippet(tool);
+    if (embedBtn && embedPre) embedBtn.addEventListener('click', async () => {
+      const text = embedPre.textContent || '';
+      try {
+        await navigator.clipboard.writeText(text);
+        embedBtn.textContent = 'Copied ✓';
+        setTimeout(() => { embedBtn.textContent = 'Copy HTML badge'; }, 1800);
+      } catch { window.prompt('Copy badge HTML:', text); }
+    });
+
+    const previewImg = root.querySelector('#tpPreviewImg');
+    if (previewImg) {
+      previewImg.addEventListener('error', () => { previewImg.style.display = 'none'; });
+      previewImg.addEventListener('load', () => { if (!previewImg.naturalWidth) previewImg.style.display = 'none'; });
+    }
+
+    qsa('[data-tp-helpful]', root).forEach(btn => btn.addEventListener('click', async () => {
+      const id = btn.dataset.tpHelpful;
+      if (!id) return;
+      if (!state.user) { openAuthModal('login'); return; }
+      btn.disabled = true;
+      try {
+        const data = await api(`/api/reviews/${encodeURIComponent(id)}/helpful`, { method: 'POST', body: {} });
+        const span = btn.querySelector('span');
+        if (span) span.textContent = String(data.helpful_count != null ? data.helpful_count : Number(span.textContent || 0) + 1);
+        btn.classList.add('is-voted');
+      } catch (err) {
+        showToast(err.message || 'Could not record your vote.', 'error');
+      } finally { btn.disabled = false; }
+    }));
+
+    const picker = root.querySelector('#tpStarPicker');
+    const ratingInput = root.querySelector('#tpReviewRating');
+    if (picker && ratingInput) {
+      const stars = Array.from(picker.querySelectorAll('.tp-star-pick'));
+      const paint = (val) => stars.forEach(s => s.classList.toggle('active', Number(s.dataset.star) <= val));
+      paint(Number(ratingInput.value || 5));
+      stars.forEach(s => {
+        s.addEventListener('click', () => { ratingInput.value = s.dataset.star; paint(Number(ratingInput.value)); });
+        s.addEventListener('mouseenter', () => paint(Number(s.dataset.star)));
+      });
+      picker.addEventListener('mouseleave', () => paint(Number(ratingInput.value || 5)));
+    }
+
+    const form = root.querySelector('#tpReviewForm');
+    if (form) form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const feedback = root.querySelector('#tpReviewFeedback');
+      const submitBtn = root.querySelector('#tpReviewSubmit');
+      const commentEl = root.querySelector('#tpReviewComment');
+      const rating = Number(ratingInput ? ratingInput.value : 0);
+      const comment = commentEl ? commentEl.value.trim() : '';
+      if (!rating || rating < 1 || rating > 5) { if (feedback) feedback.textContent = 'Please choose a rating.'; return; }
+      if (comment.length < 5) { if (feedback) feedback.textContent = 'Please write a short comment (at least 5 characters).'; return; }
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Posting…'; }
+      try {
+        await api(`/api/tools/${encodeURIComponent(tool.id)}/reviews`, { method: 'POST', body: { rating, comment } });
+        showToast('Review posted — thank you!', 'success');
+        window.setTimeout(() => window.location.reload(), 350);
+      } catch (err) {
+        if (feedback) feedback.textContent = err.message || 'Could not post review.';
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Post review'; }
+      }
+    });
+
+    const signin = root.querySelector('[data-tp-signin]');
+    if (signin) signin.addEventListener('click', (e) => {
+      if ($('authModal')) { e.preventDefault(); openAuthModal('login'); }
+    });
+    root.dataset.toolBound = '1';
+  }
+
+  async function loadToolReviewsForClient(tool) {
+    if (!tool || !tool.id) return [];
+    try {
+      const data = await api(`/api/tools/${encodeURIComponent(tool.id)}/reviews`, { method: 'GET', headers: {} });
+      tool._realReviews = Array.isArray(data.reviews) ? data.reviews : [];
+    } catch {
+      tool._realReviews = Array.isArray(tool._realReviews) ? tool._realReviews : [];
+    }
+    return tool._realReviews;
+  }
+
+  function renderToolPageIntoRoot(tool, opts = {}) {
+    const root = $('toolPageRoot');
+    if (!root) return;
+    const related = clientRelatedTools(tool, 4);
+    root.innerHTML = clientToolPageHtml(tool, related);
+    root.hidden = false;
+    document.body.classList.add('tool-view', 'tp-body');
+    document.documentElement.classList.add('tool-route');
+    applyToolPageSeo(tool);
+    bindClientToolPage(tool);
+    if (!opts.keepScroll) window.scrollTo(0, 0);
+  }
+
+  function renderToolPageNotFound(slug) {
+    const root = $('toolPageRoot');
+    if (!root) return;
+    root.innerHTML = clientToolNotFoundHtml(slug);
+    root.hidden = false;
+    document.body.classList.add('tool-view', 'tp-body');
+    document.documentElement.classList.add('tool-route');
+    applyToolPageSeo(null);
+    bindClientToolNav(root);
+  }
+
+  async function fetchServerToolPageHtml(slug) {
+    const base = apiBase();
+    if (!base) return '';
+    try {
+      const res = await fetch(`${base}/tool/${encodeURIComponent(slug)}`, {
+        headers: { Accept: 'text/html' },
+        credentials: 'include'
+      });
+      if (!res.ok) return '';
+      const type = res.headers.get('content-type') || '';
+      if (!/text\/html/i.test(type)) return '';
+      return await res.text();
+    } catch { return ''; }
+  }
+
+  function syncToolPageHead(doc, tool) {
+    const pageUrl = `${location.origin}/tool/${encodeURIComponent(tool.slug || tool.id)}`;
+    document.title = doc.title || document.title;
+    document.head.querySelectorAll('meta[name="description"], meta[name="keywords"], meta[name="robots"], link[rel="canonical"], meta[property^="og:"], meta[name^="twitter:"]').forEach(el => el.remove());
+    ['meta[name="description"]', 'meta[name="keywords"]', 'meta[name="robots"]', 'meta[property^="og:"]', 'meta[name^="twitter:"]']
+      .forEach(sel => doc.head.querySelectorAll(sel).forEach(el => document.head.appendChild(el.cloneNode(true))));
+    const canonical = doc.head.querySelector('link[rel="canonical"]');
+    if (canonical) {
+      const link = document.createElement('link');
+      link.rel = 'canonical';
+      link.href = pageUrl;
+      document.head.appendChild(link);
+    }
+    const ogUrl = document.head.querySelector('meta[property="og:url"]');
+    if (ogUrl) ogUrl.setAttribute('content', pageUrl);
+    const oldLd = document.getElementById('tpJsonLd');
+    if (oldLd) oldLd.remove();
+    const ld = doc.querySelector('script[type="application/ld+json"]');
+    if (ld) {
+      let text = ld.textContent || '';
+      try { const apiOrigin = new URL(apiBase()).origin; text = text.split(apiOrigin).join(location.origin); } catch { /* no api base */ }
+      const copy = document.createElement('script');
+      copy.type = 'application/ld+json';
+      copy.id = 'tpJsonLd';
+      copy.textContent = text;
+      document.head.appendChild(copy);
+    }
+  }
+
+  function mountServerToolPage(html, knownTool) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const main = doc.querySelector('.tp-main');
+    if (!main) return false;
+    const root = $('toolPageRoot');
+    if (!root) return false;
+    const body = doc.body.cloneNode(true);
+    body.querySelectorAll('script, noscript').forEach(n => n.remove());
+    body.querySelectorAll('img[data-tp-logo-candidates]').forEach(img => {
+      img.setAttribute('data-logo-candidates', img.getAttribute('data-tp-logo-candidates') || '');
+      img.removeAttribute('data-tp-logo-candidates');
+    });
+    const idMap = { siteHeader: 'tpSiteHeader', mobileNavToggle: 'tpMobileNavToggle', mainNav: 'tpMainNav' };
+    Object.entries(idMap).forEach(([from, to]) => {
+      const el = body.querySelector('#' + from);
+      if (el) el.id = to;
+      body.querySelectorAll(`[aria-controls="${from}"]`).forEach(n => n.setAttribute('aria-controls', to));
+      body.querySelectorAll(`[href="#${from}"]`).forEach(n => n.setAttribute('href', '#' + to));
+    });
+    const tool = knownTool || {
+      id: body.getAttribute('data-tool-id') || '',
+      slug: body.getAttribute('data-tool-slug') || '',
+      name: (main.querySelector('h1') || {}).textContent || 'Web tool',
+      url: '',
+      category: ''
+    };
+    if (!tool.id) return false;
+    root.innerHTML = body.innerHTML;
+    root.hidden = false;
+    document.body.classList.add('tool-view', 'tp-body');
+    document.documentElement.classList.add('tool-route');
+    syncToolPageHead(doc, tool);
+    bindClientToolPage(tool);
+    window.scrollTo(0, 0);
+    return true;
+  }
+
+  async function renderToolRoutePage(rawSlug) {
+    const slug = String(rawSlug || '').trim();
+    if (!slug) { renderToolPageNotFound(slug); return; }
+    let tool = [...(state.officialTools || []), ...state.tools]
+      .find(t => t && (t.slug === slug || t.id === slug));
+    const serverHtml = await fetchServerToolPageHtml(slug);
+    if (serverHtml && mountServerToolPage(serverHtml, tool)) return;
+    if (!tool) {
+      try {
+        const data = await api(`/api/tools/slug/${encodeURIComponent(slug)}`, { method: 'GET', headers: {} });
+        if (data && data.tool) tool = normalizeTool(data.tool);
+      } catch { /* missing or offline */ }
+    }
+    if (!tool) {
+      renderToolPageNotFound(slug);
+      return;
+    }
+    await loadToolReviewsForClient(tool);
+    renderToolPageIntoRoot(tool);
+  }
+
+  function navigateToTool(idOrSlug) {
+    if (!idOrSlug) return;
+    const key = String(idOrSlug);
+    const all = [...(state.officialTools || []), ...state.tools];
+    const tool = all.find(t => t && (t.id === key || t.slug === key));
+    const slug = tool ? (tool.slug || tool.id) : key;
+    window.location.href = `/tool/${encodeURIComponent(slug)}`;
+  }
+
+
   async function init() {
     // Drop server-rendered seed cards immediately: the client render replaces
     // them with fully interactive cards. The SSR markup stays in the HTML that
@@ -4315,6 +5253,21 @@
     }
     const toolPathMatch = cleanPath.match(/^\/tool\/([^/]+)$/i);
     if (toolPathMatch) state.pendingToolSlug = decodeURIComponent(toolPathMatch[1]);
+    if (state.pendingToolSlug) {
+      const toolRoot = $('toolPageRoot');
+      if (toolRoot) {
+        toolRoot.innerHTML = `
+          <div class="container tp-loading" aria-busy="true" aria-label="Loading tool">
+            <div class="tp-skeleton tp-skeleton-hero"></div>
+            <div class="tp-skeleton-row">
+              <div class="tp-skeleton tp-skeleton-panel"></div>
+              <div class="tp-skeleton tp-skeleton-side"></div>
+            </div>
+          </div>`;
+        toolRoot.hidden = false;
+        document.body.classList.add('tool-view', 'tp-body');
+      }
+    }
     const comparePathMatch = cleanPath.match(/^\/compare\/([^/]+)$/i);
     if (comparePathMatch) state.pendingComparePair = decodeURIComponent(comparePathMatch[1]);
 
@@ -4347,9 +5300,10 @@
     if (state.pendingToolSlug) {
       const slug = state.pendingToolSlug;
       state.pendingToolSlug = '';
-      const tool = state.tools.find(t => t.slug === slug || t.id === slug);
-      if (tool) openAppModal(tool.id);
+      await renderToolRoutePage(slug);
     }
+    const authParam = new URLSearchParams(location.search).get('auth');
+    if (authParam === 'login' || authParam === 'signup') openAuthModal(authParam);
     if (state.pendingComparePair) {
       const pair = state.pendingComparePair;
       state.pendingComparePair = '';

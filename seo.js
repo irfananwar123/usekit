@@ -43,12 +43,50 @@ const KEYWORD_MAP = [
   { tag: 'writing', category: 'Writing', patterns: [/\bwriting\b/i, /\bwriter\b/i, /\bgrammar\b/i, /\bparaphrase\b/i, /\beditor\b/i, /\bproofread/i, /\bessay\b/i] },
   { tag: 'qrcode', category: 'Utilities', patterns: [/\bqr\b/i, /qr code/i, /\bbarcode\b/i] },
   { tag: 'security', category: 'Security', patterns: [/\bsecurity\b/i, /\bpassword\b/i, /\bencrypt/i, /\bmalware\b/i, /\bprivacy\b/i, /\bhash\b/i] },
-  { tag: 'productivity', category: 'Productivity', patterns: [/\bproductivity\b/i, /\btask\b/i, /\bworkflow\b/i, /\bworkspace\b/i, /\bnotes?\b/i, /\borganize\b/i] },
-  { tag: 'marketing', category: 'Marketing', patterns: [/\bmarketing\b/i, /\bsocial media\b/i, /\bcampaign\b/i, /\bcopywriting\b/i] },
+  { tag: 'productivity', category: 'Productivity', patterns: [/\bproductivity\b/i, /\btask/i, /\bworkflow\b/i, /\bworkspace\b/i, /\bnotes?\b/i, /\borganize\b/i, /\bplanner\b/i, /\bto-?do\b/i] },
+  { tag: 'marketing', category: 'Marketing', patterns: [/\bmarketing\b/i, /\bsocial media\b/i, /\bcampaign\b/i, /\bcopywriting\b/i, /\bnewsletter\b/i, /\bads?\b/i] },
+  { tag: 'notes', category: 'Productivity', patterns: [/\bnote[- ]?taking\b/i, /\bnotes?\b/i, /\bnotebook\b/i, /\bjournal\b/i] },
+  { tag: 'presentation', category: 'Design', patterns: [/\bpresentation\b/i, /\bslides?\b/i, /\bdeck\b/i, /\bpitch\b/i] },
+  { tag: 'spreadsheet', category: 'Productivity', patterns: [/\bspreadsheet\b/i, /\bexcel\b/i, /\bcsv\b/i, /\btable\b/i, /\bformula\b/i] },
+  { tag: 'background', category: 'Images', patterns: [/\bbackground[- ]?remov/i, /\bremove\.? ?bg\b/i, /\bcut ?out\b/i, /\btransparent\b/i] },
+  { tag: 'transcription', category: 'Productivity', patterns: [/\btranscri/i, /\bspeech[- ]to[- ]text\b/i, /\bmeeting\b/i, /\bsubtitles?\b/i, /\bcaptions?\b/i] },
+  { tag: 'research', category: 'AI', patterns: [/\bresearch\b/i, /\bsummariz/i, /\bcitations?\b/i, /\bsources?\b/i, /\bsearch engine\b/i] },
+  { tag: 'chat', category: 'AI', patterns: [/\bchat(bot|gpt)?\b/i, /\bassistant\b/i, /\bconversation/i, /\banswers?\b/i] },
+  { tag: 'screenshot', category: 'Utilities', patterns: [/\bscreenshot\b/i, /\bscreen record/i, /\bcapture\b/i, /\brecorder\b/i] },
+  { tag: 'translation', category: 'Productivity', patterns: [/\btranslat/i, /\blanguage\b/i, /\bdictionar/i] },
+  { tag: 'website', category: 'Development', patterns: [/\bwebsite\b/i, /\blanding page\b/i, /\bweb ?site\b/i, /\bno-?code\b/i, /\bbuilder\b/i] },
+  { tag: 'resume', category: 'Writing', patterns: [/\bresume\b/i, /\bcv\b/i, /\bcover letter\b/i, /\bjob application\b/i] },
+  { tag: 'database', category: 'Development', patterns: [/\bdatabase\b/i, /\bsql\b/i, /\bquery\b/i, /\btable schema\b/i] },
+  { tag: 'whiteboard', category: 'Design', patterns: [/\bwhiteboard\b/i, /\bmind ?map\b/i, /\bdiagram\b/i, /\bflowchart\b/i] },
+  { tag: 'calendar', category: 'Productivity', patterns: [/\bcalendar\b/i, /\bschedul/i, /\btime tracking\b/i, /\btimer\b/i] },
+  { tag: 'collaboration', category: 'Productivity', patterns: [/\bcollaborat/i, /\bteam\b/i, /\bshared\b/i, /\breal-?time\b/i] },
   { tag: 'free-online', category: '', patterns: [/free/i, /\bonline\b/i, /\bweb\b/i, /browser/i] },
   { tag: 'no-signup', category: '', patterns: [/no (login|signup|sign up|account)/i, /\bwithout (login|account|signup)\b/i] },
   { tag: 'utilities', category: 'Utilities', patterns: [/\butility\b/i, /\butilities\b/i, /\btool\b/i, /\bgenerator\b/i, /\bcalculator\b/i] }
 ];
+
+const CATEGORY_ALIASES = {
+  ai: 'AI', 'artificial intelligence': 'AI', chatbot: 'AI', 'ai tools': 'AI',
+  design: 'Design', graphic: 'Design', graphics: 'Design', 'design tools': 'Design', ui: 'Design', ux: 'Design',
+  productivity: 'Productivity', 'productivity tools': 'Productivity', organization: 'Productivity',
+  development: 'Development', developer: 'Development', developer_tools: 'Development', dev: 'Development', code: 'Development', coding: 'Development', programming: 'Development',
+  images: 'Images', image: 'Images', photo: 'Images', photos: 'Images', 'image tools': 'Images',
+  video: 'Video', video_tools: 'Video', audio: 'Video', 'video tools': 'Video',
+  writing: 'Writing', 'writing tools': 'Writing', text: 'Writing', editing: 'Writing',
+  marketing: 'Marketing', seo: 'Marketing', 'marketing tools': 'Marketing',
+  security: 'Security', privacy: 'Security', 'security tools': 'Security',
+  utilities: 'Utilities', utility: 'Utilities', tools: 'Utilities', other: 'Other'
+};
+
+function normalizeCategory(raw) {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  for (const cat of Object.keys(CATEGORY_FALLBACK_TAGS)) {
+    if (cat.toLowerCase() === lower) return cat;
+  }
+  return CATEGORY_ALIASES[lower] || (CATEGORY_ALIASES[lower.replace(/\s+/g, '_')] || clean.slice(0, 40));
+}
 
 const CATEGORY_FALLBACK_TAGS = {
   AI: ['ai', 'productivity', 'writing'],
@@ -112,12 +150,11 @@ function autoGenerateSeoTags(name, description, url, scrapedKeywords) {
   const tags = cleanTags(matchedTags.map(m => m.tag), 6);
   const fallback = CATEGORY_FALLBACK_TAGS[category] || CATEGORY_FALLBACK_TAGS.Other;
   for (const tag of fallback) {
-    if (tags.length >= 3 && tags.length >= 6) break;
     if (tags.length >= 6) break;
     if (!tags.includes(tag)) tags.push(tag);
-    if (tags.length >= 3) break;
+    if (tags.length >= 4) break;
   }
-  // Guarantee the promised 3-6 range.
+  // Guarantee a healthy 3-6 tag range.
   for (const tag of ['utilities', 'productivity', 'free-online']) {
     if (tags.length >= 3) break;
     if (!tags.includes(tag)) tags.push(tag);
@@ -169,7 +206,7 @@ function buildSeoHeadAndSchema(tools, pageMeta = {}) {
   const faq = Array.isArray(pageMeta.faq) && pageMeta.faq.length ? pageMeta.faq : [
     { q: 'What is UseKit?', a: 'UseKit is a curated directory of the best browser-based tools across AI, design, development, and productivity.' },
     { q: 'Are the tools free?', a: 'Every listed tool is free to start or has a generous free tier.' },
-    { q: 'Do I need an account?', a: 'No account is needed to browse and launch tools. An account syncs pins and lets you publish your own tools.' }
+    { q: 'Do I need an account?', a: 'No account is needed to browse and launch tools. An optional free account syncs pins across devices, tracks recently used tools, and lets you post reviews.' }
   ];
 
   const graph = [
@@ -425,20 +462,20 @@ function injectIndexHtml(html, { seo, toolsHtml, counts = {}, gridId = 'toolsGri
  */
 function computeTrustScore(tool) {
   const t = tool || {};
-  let score = 40;
+  let score = 42;
   try {
     const u = new URL(String(t.url || ''));
-    if (u.protocol === 'https:') score += 20;
+    if (u.protocol === 'https:') score += 18;
   } catch { /* no URL = no SSL points */ }
-  if (t.no_login) score += 12;
-  if (t.no_watermark) score += 10;
+  if (t.no_login) score += 8;
+  if (t.no_watermark) score += 7;
   const uptime = String(t.uptime_status || 'unknown');
-  if (uptime === 'online') score += 18;
-  else if (uptime === 'slow') score += 8;
-  else if (uptime === 'offline') score -= 10;
-  else score += 4;
+  if (uptime === 'online') score += 15;
+  else if (uptime === 'slow') score += 6;
+  else if (uptime === 'offline') score -= 12;
+  else score += 2;
   if (t.open_source) score += 4;
-  if (String(t.pricing || 'free') === 'free') score += 4;
+  if (String(t.pricing || 'free') === 'free') score += 3;
   return Math.max(0, Math.min(100, Math.round(score)));
 }
 
@@ -448,6 +485,7 @@ module.exports = {
   renderSsrToolListHtml,
   injectIndexHtml,
   computeTrustScore,
+  normalizeCategory,
   buildRssXml,
   bestTopicBySlug,
   toolsForBestTopic,
