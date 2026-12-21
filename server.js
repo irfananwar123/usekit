@@ -735,176 +735,16 @@ app.post('/api/sponsor-inquiries', async (req, res) => {
   }
 });
 
-// Submit tool (logged in user) - goes to pending
-app.post('/api/tools/submit', requireAuth, async (req, res) => {
-  try {
-    const name = safeStr(req.body.name, 80);
-    const url = normalizeUrl(req.body.url);
-    const description = safeStr(req.body.description, 500);
-    const requestedCategory = safeStr(req.body.category, 40);
-    const requestedTags = parseTags(req.body.tags);
-    if (name.length < 2) return res.status(400).json({ error: 'Tool name is required.' });
-    if (!url) return res.status(400).json({ error: 'A valid website URL is required.' });
-    if (description.length < 10) return res.status(400).json({ error: 'Please provide a short description (at least 10 characters).' });
-
-    // basic duplicate check by URL domain+path
-    const existing = (await db.listTools({})).find(t => t.url.replace(/\/$/, '') === url.replace(/\/$/, ''));
-    if (existing) return res.status(409).json({ error: 'This tool has already been submitted.' });
-
-    let logo = safeStr(req.body.logo, 1000);
-    if (logo) logo = normalizeUrl(logo) || '';
-    if (!logo) {
-      try { logo = (await scrapeLogoForUrl(url)).logo || ''; } catch { logo = ''; }
-    }
-
-    // Regular users can never mark a tool as an official "My Tool".
-    const { category, tags } = withAutoSeo({
-      name, description, url, category: requestedCategory, tags: requestedTags
-    });
-
-    const tool = await db.createTool({
-      name, url, description, category, tags, logo,
-      badge: 'PENDING',
-      featured: false,
-      is_new: true,
-      trending_score: 50,
-      status: 'pending',
-      submitted_by: req.user.id,
-      pricing: parsePricing(req.body.pricing),
-      no_login: parseBool(req.body.no_login, true),
-      no_watermark: parseBool(req.body.no_watermark, true),
-      open_source: parseBool(req.body.open_source, false),
-      is_my_tool: false,
-      source_type: 'community'
-    });
-    res.json({ ok: true, tool: toolCard(tool), message: 'Tool submitted for review. An admin will approve it shortly.' });
-  } catch (e) {
-    console.error('Submit tool error:', e);
-    res.status(500).json({ error: 'Could not submit tool.' });
-  }
-});
-// My Tools & websites (creator publishing)
-app.get('/api/my/tools', requireAuth, async (req, res) => {
-  try {
-    const tools = await db.listToolsBySubmitter(req.user.id);
-    res.json({ tools: tools.map(toolCard) });
-  } catch (e) {
-    console.error('List my tools error:', e);
-    res.status(500).json({ error: 'Could not load your tools.' });
-  }
-});
-
-function parseMyToolPayload(body, { partial = false } = {}) {
-  const out = {};
-  const has = (key) => body[key] !== undefined;
-  if (!partial || has('name')) {
-    const name = safeStr(body.name, 80);
-    if (name.length < 2) return { error: 'Tool or website name must be at least 2 characters.' };
-    out.name = name;
-  }
-  if (!partial || has('url')) {
-    const url = normalizeUrl(body.url);
-    if (!url) return { error: 'A valid website URL is required (starting with https://).' };
-    out.url = url;
-  }
-  if (!partial || has('description')) {
-    const description = safeStr(body.description, 800);
-    if (description.length < 10) return { error: 'Please provide a short description (at least 10 characters).' };
-    out.description = description;
-  }
-  if (has('category')) out.category = safeStr(body.category, 40) || 'Other';
-  if (has('tags')) out.tags = parseTags(body.tags);
-  if (has('pricing')) out.pricing = parsePricing(body.pricing);
-  if (has('no_login')) out.no_login = parseBool(body.no_login, true);
-  if (has('no_watermark')) out.no_watermark = parseBool(body.no_watermark, true);
-  if (has('open_source')) out.open_source = parseBool(body.open_source, false);
-  if (has('logo')) {
-    const logo = safeStr(body.logo, 1000);
-    out.logo = logo ? (normalizeUrl(logo) || '') : '';
-  }
-  return { patch: out };
+// Regular-user tool publishing is retired. Only admins can add, edit, or
+// delete catalog tools through the protected admin dashboard/API.
+function rejectUserPublishing(res) {
+  return res.status(403).json({
+    error: 'Tool publishing is managed by UseKit admins. Use the Advertise page to suggest or promote a tool.'
+  });
 }
-
-app.post('/api/my/tools', requireAuth, async (req, res) => {
-  try {
-    const parsed = parseMyToolPayload(req.body || {});
-    if (parsed.error) return res.status(400).json({ error: parsed.error });
-    const payload = parsed.patch;
-    const all = await db.listTools({});
-    if (all.some(t => t.url.replace(/\/$/, '') === payload.url.replace(/\/$/, ''))) {
-      return res.status(409).json({ error: 'A tool or website with this URL is already published.' });
-    }
-    let logo = payload.logo || '';
-    if (!logo) {
-      try { logo = (await scrapeLogoForUrl(payload.url)).logo || ''; } catch { logo = ''; }
-    }
-    const auto = withAutoSeo({
-      name: payload.name, description: payload.description, url: payload.url,
-      category: payload.category, tags: payload.tags
-    });
-    payload.category = auto.category;
-    payload.tags = auto.tags;
-    const tool = await db.createTool({
-      ...payload,
-      logo,
-      badge: '',
-      featured: false,
-      is_new: true,
-      trending_score: 50,
-      status: 'approved',
-      submitted_by: req.user.id,
-      is_my_tool: false,
-      source_type: 'community'
-    });
-    res.json({
-      ok: true,
-      tool: toolCard(tool),
-      message: 'Published! Your tool or website is live in the directory and on your public page.'
-    });
-  } catch (e) {
-    console.error('Create my tool error:', e);
-    res.status(500).json({ error: 'Could not publish your tool.' });
-  }
-});
-
-app.put('/api/my/tools/:id', requireAuth, async (req, res) => {
-  try {
-    const existing = await db.getToolById(req.params.id);
-    if (!existing) return res.status(404).json({ error: 'Tool not found.' });
-    if (existing.submitted_by !== req.user.id) return res.status(403).json({ error: 'You can only edit tools you created.' });
-    const parsed = parseMyToolPayload(req.body || {}, { partial: true });
-    if (parsed.error) return res.status(400).json({ error: parsed.error });
-    const patch = parsed.patch;
-    // Ownership-only fields can never be changed through the creator API.
-    delete patch.is_my_tool;
-    delete patch.source_type;
-    if (patch.url && patch.url.replace(/\/$/, '') !== String(existing.url || '').replace(/\/$/, '')) {
-      const all = await db.listTools({});
-      if (all.some(t => t.id !== existing.id && t.url.replace(/\/$/, '') === patch.url.replace(/\/$/, ''))) {
-        return res.status(409).json({ error: 'A tool or website with this URL is already published.' });
-      }
-    }
-    const updated = await db.updateTool(existing.id, patch);
-    if (!updated) return res.status(404).json({ error: 'Tool not found.' });
-    res.json({ ok: true, tool: toolCard(updated), message: 'Changes saved.' });
-  } catch (e) {
-    console.error('Update my tool error:', e);
-    res.status(500).json({ error: 'Could not update your tool.' });
-  }
-});
-
-app.delete('/api/my/tools/:id', requireAuth, async (req, res) => {
-  try {
-    const existing = await db.getToolById(req.params.id);
-    if (!existing) return res.status(404).json({ error: 'Tool not found.' });
-    if (existing.submitted_by !== req.user.id) return res.status(403).json({ error: 'You can only delete tools you created.' });
-    await db.deleteTool(existing.id);
-    res.json({ ok: true, message: 'Removed from your tools.' });
-  } catch (e) {
-    console.error('Delete my tool error:', e);
-    res.status(500).json({ error: 'Could not delete your tool.' });
-  }
-});
+app.post('/api/tools/submit', (req, res) => rejectUserPublishing(res));
+app.all('/api/my/tools', (req, res) => rejectUserPublishing(res));
+app.all('/api/my/tools/:id', (req, res) => rejectUserPublishing(res));
 
 // Reviews
 app.get('/api/tools/:id/reviews', async (req, res) => {
@@ -1674,7 +1514,7 @@ app.get('/sitemap.xml', async (req, res) => {
     }
     const cardsForPairs = tools.map(toolCard);
     for (const [a, b] of seo.compareSitemapPairs(cardsForPairs, 30)) {
-      staticUrls.push({ loc: `${base}/compare/${encodeURIComponent(a.slug)}-vs-${encodeURIComponent(b.slug)}`, changefreq: 'weekly', priority: '0.6' });
+      staticUrls.push({ loc: `${base}/compare/${encodeURIComponent(a.slug || a.id)}-vs-${encodeURIComponent(b.slug || b.id)}`, changefreq: 'weekly', priority: '0.6' });
     }
     const categories = [...new Set(tools.map(t => t.category).filter(Boolean))];
     for (const c of categories) {
@@ -1687,12 +1527,17 @@ app.get('/sitemap.xml', async (req, res) => {
     }
     const urls = [
       ...staticUrls,
-      ...tools.map(t => ({
-        loc: `${base}/tool/${encodeURIComponent(t.slug)}`,
-        lastmod: (t.updated_at || t.created_at || nowISO()).slice(0, 10),
-        changefreq: 'weekly',
-        priority: t.featured ? '0.9' : '0.7'
-      }))
+      ...tools.map(t => {
+        const rawDate = t.updated_at || t.created_at;
+        const parsedDate = rawDate ? new Date(rawDate) : new Date();
+        const lastmod = Number.isNaN(parsedDate.getTime()) ? nowISO().slice(0, 10) : parsedDate.toISOString().slice(0, 10);
+        return {
+          loc: `${base}/tool/${encodeURIComponent(t.slug || t.id)}`,
+          lastmod,
+          changefreq: 'weekly',
+          priority: t.featured ? '0.9' : '0.7'
+        };
+      })
     ];
     const xml = `<?xml version="1.0" encoding="UTF-8"?>\n` +
       `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +

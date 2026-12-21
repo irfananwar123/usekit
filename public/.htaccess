@@ -9,9 +9,18 @@ RewriteRule ^ - [L]
 
 # Clean storefront routes -> index.html (the app reads the pathname)
 RewriteRule ^my-tools/?$ index.html [L]
+RewriteRule ^trending/?$ index.html [L]
 RewriteRule ^u/[^/]+/?$ index.html [L]
 RewriteRule ^tag/[^/]+/?$ index.html [L]
 RewriteRule ^category/[^/]+/?$ index.html [L]
+RewriteRule ^tool/[^/]+/?$ index.html [L]
+RewriteRule ^best/[^/]+/?$ index.html [L]
+RewriteRule ^compare/[^/]+/?$ index.html [L]
+
+# Standalone pages served from clean URLs
+RewriteRule ^start/?$ start.html [L]
+RewriteRule ^advertise/?$ advertise.html [L]
+RewriteRule ^admin/?$ admin.html [L]
 
 # Never cache the HTML shell or the JS bundle for long: deploy updates show up fast.
 <FilesMatch "\.(html|js|css)$">

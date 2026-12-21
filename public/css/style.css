@@ -6602,19 +6602,47 @@ svg { flex-shrink: 0; }
   }
   .cmd-palette-btn, .cmd-kbd, .kbd-hint { font-size: 0.78rem; }
 
-  /* Tools first: the directory moves right below the hero on phones */
+  /* Tools first: the directory leads the phone view, hero follows compact */
   #home { display: flex; flex-direction: column; }
   #publicToolkit { order: 0; }
+  #directory { order: 0; }
   #heroSection { order: 1; }
-  #directory { order: 2; }
-  #official-tools { order: 3; }
-  #top-apps { order: 4; }
-  #stacks { order: 5; }
-  .featured-section { order: 6; }
-  #my-tools { order: 7; }
-  .process-section { order: 8; }
-  #submit { order: 9; }
-  #faq { order: 10; }
+  #official-tools { order: 2; }
+  #top-apps { order: 3; }
+  #stacks { order: 4; }
+  .featured-section { order: 5; }
+  #prompts { order: 6; }
+  .process-section { order: 7; }
+  #faq { order: 8; }
+
+  /* Compact directory header + controls so tools appear with less scrolling */
+  #directory { padding-top: 12px; }
+  #directory .section-head { margin-bottom: 10px; }
+  #directory .section-head > div:first-child .eyebrow { display: none; }
+  #directory .section-title { font-size: 1.28rem; }
+  #directory .directory-head-meta {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  #directory .directory-head-meta::-webkit-scrollbar { display: none; }
+  #directory .directory-head-meta > * { flex: 0 0 auto; }
+  #directory .directory-head-meta .sync-pill { height: 32px; padding: 0 10px; }
+  #directory .directory-head-meta .sync-sub { display: none; }
+  #directory .directory-head-meta .btn { height: 32px; padding: 0 12px; font-size: 0.78rem; }
+  #directory .directory-toolbar { padding: 8px; gap: 8px; border-radius: 14px; margin-bottom: 8px; }
+  #directory .kbd-group { display: none; }
+  #directory .toolbar-right { gap: 6px; }
+  #directory .select-input { height: 40px; }
+  #directory .goal-bar,
+  #directory .role-modes,
+  #directory .drop-router,
+  #directory .trust-filter-row,
+  #directory .tag-bar { display: none; }
+  #directory .filter-row { margin-bottom: 8px; gap: 6px; }
 
   /* Compact hero so the search bar is one thumb-scroll away */
   .hero.section { padding: 22px 0 18px; }

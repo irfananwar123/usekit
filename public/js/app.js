@@ -1,7 +1,7 @@
 /**
  * app.js - UseKit storefront
  * Data loading, auth, rendering, search/filter/sort, pins, reviews, modal,
- * submit flow, and zero-lag scroll behaviour (no scroll listeners, no rAF loops).
+ * and zero-lag scroll behaviour (no scroll listeners, no rAF loops).
  */
 (() => {
   'use strict';
@@ -30,10 +30,9 @@
     toolkitUser: null,
     toolkitTools: [],
     toolkitOwned: [],
-    myTools: [],
-    editingMyToolId: null,
-    myToolsError: '',
     requestedQueries: new Set(),
+    pendingToolSlug: '',
+    pendingComparePair: '',
     deferredInstallPrompt: null,
     officialTools: [],
     pinFolders: new Map(),
@@ -55,7 +54,8 @@
     toolsRetryCount: 0
   };
 
-  const INITIAL_VISIBLE = 12;
+  const IS_PHONE_VIEW = !!(window.matchMedia && window.matchMedia('(max-width: 720px)').matches);
+  const INITIAL_VISIBLE = IS_PHONE_VIEW ? 24 : 12;
   const MAX_COMPARE = 3;
   const RECENT_KEY = 'usekit_recent_tools';
   const PINS_KEY = 'usekit_guest_pins';
@@ -539,241 +539,6 @@
     }
   }
 
-  // ----------------------------- My Tools / creator studio -----------------------------
-  function myToolStatus(tool) {
-    return tool.status === 'approved'
-      ? '<span class="status-pill status-approved">Published</span>'
-      : '<span class="status-pill status-pending">In review</span>';
-  }
-
-  function myToolRowHtml(tool) {
-    const domain = domainFromUrl(tool.url);
-    const publicPage = tool.status === 'approved' ? toolPageUrl(tool) : '';
-    return `
-      <article class="my-tool-item" data-my-tool-id="${escapeHtml(tool.id)}">
-        <div class="my-tool-main">
-          ${iconMarkup(tool, 'tool-icon my-tool-icon')}
-          <div class="my-tool-copy">
-            <div class="my-tool-name-line">
-              <span class="my-tool-name">${escapeHtml(tool.name)}</span>
-              ${myToolStatus(tool)}
-            </div>
-            <div class="my-tool-meta">${escapeHtml(tool.category || 'Other')}${domain ? ` · ${escapeHtml(domain)}` : ''}</div>
-            <p class="my-tool-desc">${escapeHtml(tool.description || '')}</p>
-          </div>
-        </div>
-        <div class="my-tool-actions">
-          <a class="btn-xs btn-xs-primary" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer">Visit</a>
-          ${publicPage ? `<a class="btn-xs btn-xs-ghost" href="${escapeHtml(publicPage)}" target="_blank" rel="noopener noreferrer">Tool page</a>` : ''}
-          <button class="btn-xs btn-xs-ghost" type="button" data-edit-my="${escapeHtml(tool.id)}">Edit</button>
-          <button class="btn-xs btn-xs-danger" type="button" data-delete-my="${escapeHtml(tool.id)}">Delete</button>
-        </div>
-      </article>
-    `;
-  }
-
-  function renderMyTools() {
-    const gate = $('myToolsGate');
-    const app = $('myToolsApp');
-    const signedIn = !!state.user;
-    if (gate) gate.hidden = signedIn;
-    if (app) app.hidden = !signedIn;
-
-    const publicLink = $('myToolsPublicLink');
-    const shareBtn = $('myToolsShareBtn');
-    const hasUsername = !!(state.user && state.user.username);
-    if (publicLink) {
-      publicLink.hidden = !(signedIn && hasUsername);
-      if (signedIn && hasUsername) publicLink.href = `${window.location.origin}/u/${encodeURIComponent(state.user.username)}`;
-    }
-    if (shareBtn) shareBtn.hidden = !(signedIn && hasUsername);
-
-    const count = $('myToolsCount');
-    const list = $('myToolsList');
-    if (count) count.textContent = String(state.myTools.length);
-    if (!signedIn || !list) return;
-    if (state.myToolsError) {
-      list.innerHTML = `
-        <div class="my-tools-empty">
-          <div class="my-tools-empty-icon" aria-hidden="true">!</div>
-          <h4>Could not load your tools</h4>
-          <p>${escapeHtml(state.myToolsError)}. Try refreshing, or log in again - some browsers block sign-in cookies between different domains.</p>
-        </div>
-      `;
-      return;
-    }
-    if (!state.myTools.length) {
-      list.innerHTML = `
-        <div class="my-tools-empty">
-          <div class="my-tools-empty-icon" aria-hidden="true">+</div>
-          <h4>No tools published yet</h4>
-          <p>Use the form to publish your first tool or website. It will appear here, in the directory, and on your public creator page.</p>
-        </div>
-      `;
-      return;
-    }
-    list.innerHTML = state.myTools.map(myToolRowHtml).join('');
-    attachLogoFallbacks(list);
-    qsa('[data-edit-my]', list).forEach(btn => btn.addEventListener('click', () => startEditMyTool(btn.dataset.editMy)));
-    qsa('[data-delete-my]', list).forEach(btn => btn.addEventListener('click', () => deleteMyTool(btn.dataset.deleteMy)));
-  }
-
-  async function loadMyTools() {
-    state.myToolsError = '';
-    if (!state.user) {
-      state.myTools = [];
-      state.editingMyToolId = null;
-      resetMyToolForm();
-      renderMyTools();
-      return;
-    }
-    try {
-      const data = await api('/api/my/tools', { method: 'GET', headers: {} });
-      state.myTools = (data.tools || []).map(normalizeTool);
-    } catch (err) {
-      console.error('Failed to load my tools:', err);
-      state.myTools = [];
-      state.myToolsError = err.message || 'Request failed';
-    }
-    renderMyTools();
-  }
-
-  function resetMyToolForm() {
-    state.editingMyToolId = null;
-    const form = $('myToolForm');
-    if (form) {
-      form.reset();
-      const pricing = form.elements.namedItem('pricing');
-      if (pricing) pricing.value = 'free';
-      const noLogin = form.elements.namedItem('no_login');
-      const noWatermark = form.elements.namedItem('no_watermark');
-      const openSource = form.elements.namedItem('open_source');
-      if (noLogin) noLogin.checked = true;
-      if (noWatermark) noWatermark.checked = true;
-      if (openSource) openSource.checked = false;
-    }
-    const title = $('myToolFormTitle');
-    if (title) title.textContent = 'Publish a tool or website';
-    const submit = $('myToolSubmitBtn');
-    if (submit) submit.textContent = 'Publish tool';
-    const cancel = $('myToolCancelEdit');
-    if (cancel) cancel.hidden = true;
-    setFeedback($('myToolFeedback'), '');
-  }
-
-  function startEditMyTool(id) {
-    const tool = state.myTools.find(t => t.id === id);
-    const form = $('myToolForm');
-    if (!tool || !form) return;
-    state.editingMyToolId = id;
-    const set = (name, value) => {
-      const el = form.elements.namedItem(name);
-      if (el) el.value = value == null ? '' : value;
-    };
-    set('name', tool.name);
-    set('url', tool.url);
-    set('category', tool.category);
-    set('tags', (tool.tags || []).join(', '));
-    set('pricing', tool.pricing || 'free');
-    set('description', tool.description);
-    const noLogin = form.elements.namedItem('no_login');
-    const noWatermark = form.elements.namedItem('no_watermark');
-    const openSource = form.elements.namedItem('open_source');
-    if (noLogin) noLogin.checked = !!tool.no_login;
-    if (noWatermark) noWatermark.checked = !!tool.no_watermark;
-    if (openSource) openSource.checked = !!tool.open_source;
-    const title = $('myToolFormTitle');
-    if (title) title.textContent = `Edit ${tool.name}`;
-    const submit = $('myToolSubmitBtn');
-    if (submit) submit.textContent = 'Save changes';
-    const cancel = $('myToolCancelEdit');
-    if (cancel) cancel.hidden = false;
-    setFeedback($('myToolFeedback'), '');
-    const section = $('my-tools');
-    if (section && section.scrollIntoView) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
-  async function handleMyToolSubmit(e) {
-    e.preventDefault();
-    if (!state.user) {
-      setFeedback($('myToolFeedback'), 'Please sign in to publish your own tools.', 'error');
-      openAuthModal('login');
-      return;
-    }
-    const form = e.currentTarget;
-    const feedback = $('myToolFeedback');
-    const field = (name) => form.elements.namedItem(name);
-    const checked = (name, fallback) => {
-      const el = field(name);
-      return el ? !!el.checked : fallback;
-    };
-    const payload = {
-      name: String(field('name') ? field('name').value : '').trim(),
-      url: String(field('url') ? field('url').value : '').trim(),
-      category: field('category') ? field('category').value : 'Other',
-      tags: String(field('tags') ? field('tags').value : '').trim(),
-      description: String(field('description') ? field('description').value : '').trim(),
-      pricing: field('pricing') ? field('pricing').value : 'free',
-      no_login: checked('no_login', true),
-      no_watermark: checked('no_watermark', true),
-      open_source: checked('open_source', false)
-    };
-    if (!payload.name || !payload.url || payload.description.length < 10) {
-      setFeedback(feedback, 'Add a name, a valid URL, and a description of at least 10 characters.', 'error');
-      return;
-    }
-    const btn = $('myToolSubmitBtn');
-    const editingId = state.editingMyToolId;
-    btn.disabled = true;
-    btn.textContent = editingId ? 'Saving...' : 'Publishing...';
-    setFeedback(feedback, '');
-    try {
-      const data = editingId
-        ? await api(`/api/my/tools/${encodeURIComponent(editingId)}`, { method: 'PUT', body: payload })
-        : await api('/api/my/tools', { method: 'POST', body: payload });
-      resetMyToolForm();
-      setFeedback(feedback, data.message || (editingId ? 'Changes saved.' : 'Published.'), 'success');
-      showToast(data.message || (editingId ? 'Changes saved.' : 'Published to UseKit.'), 'success');
-      await loadMyTools();
-      await loadTools();
-    } catch (err) {
-      setFeedback(feedback, err.message || 'Could not save your tool.', 'error');
-    } finally {
-      if (document.body.contains(btn)) {
-        btn.disabled = false;
-        btn.textContent = state.editingMyToolId ? 'Save changes' : 'Publish tool';
-      }
-    }
-  }
-
-  async function deleteMyTool(id) {
-    const tool = state.myTools.find(t => t.id === id);
-    if (!tool) return;
-    if (!confirm(`Delete "${tool.name}"? It will be removed from the directory and your public page.`)) return;
-    try {
-      await api(`/api/my/tools/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      showToast('Tool removed.', 'success');
-      if (state.editingMyToolId === id) resetMyToolForm();
-      await loadMyTools();
-      await loadTools();
-    } catch (err) {
-      showToast(err.message || 'Could not delete your tool.', 'error');
-    }
-  }
-
-  function bindMyTools() {
-    if ($('myToolsSignInBtn')) $('myToolsSignInBtn').addEventListener('click', () => openAuthModal('login'));
-    if ($('myToolsJoinBtn')) $('myToolsJoinBtn').addEventListener('click', () => openAuthModal('register'));
-    if ($('myToolForm')) $('myToolForm').addEventListener('submit', handleMyToolSubmit);
-    if ($('myToolCancelEdit')) $('myToolCancelEdit').addEventListener('click', resetMyToolForm);
-    if ($('myToolsShareBtn')) $('myToolsShareBtn').addEventListener('click', shareMyToolkit);
-    if ($('footerMyTools')) $('footerMyTools').addEventListener('click', () => {
-      const section = $('my-tools');
-      if (section) section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-    renderMyTools();
-  }
-
   function syncBodyLock() {
     const ids = ['appModal', 'authModal', 'compareModal', 'commandPalette', 'stackDrawer', 'previewDrawer', 'quickUtilsDrawer', 'shortcutsModal'];
     const anyOpen = ids.some(id => $(id) && $(id).classList.contains('open'));
@@ -801,8 +566,8 @@
     $('registerForm').style.display = isLogin ? 'none' : 'flex';
     $('authModalTitle').textContent = isLogin ? 'Welcome back' : 'Create your account';
     $('authModalSub').textContent = isLogin
-      ? 'Sign in to sync your pins, post reviews, and submit tools.'
-      : 'Join UseKit to save favorites, review tools, and submit new gems.';
+      ? 'Sign in to sync your pins and post reviews.'
+      : 'Join UseKit to save favorites and review tools.';
   }
 
   async function handleLogin(e) {
@@ -820,7 +585,6 @@
       renderAuthSlot();
       loadUpvotes();
       await syncPinsFromServer(true);
-      await loadMyTools();
       closeAuthModal();
       showToast(`Welcome back, ${state.user.name.split(' ')[0]}!`, 'success');
       renderTools();
@@ -851,7 +615,6 @@
       renderAuthSlot();
       loadUpvotes();
       await syncPinsFromServer(true);
-      await loadMyTools();
       closeAuthModal();
       showToast(`Welcome to UseKit, ${state.user.name.split(' ')[0]}!`, 'success');
       renderTools();
@@ -871,7 +634,6 @@
     loadGuestPins();
     loadUpvotes();
     renderAuthSlot();
-    await loadMyTools();
     renderTools();
     renderTopApps();
     showToast('Signed out.');
@@ -2165,7 +1927,7 @@
             <button class="pin-btn ${pinned ? 'pinned' : ''}" data-pin-id="${escapeHtml(tool.id)}" aria-label="${pinned ? 'Unpin' : 'Pin'} ${escapeHtml(tool.name)}" aria-pressed="${pinned ? 'true' : 'false'}" title="${pinned ? 'Unpin' : 'Pin'}">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="${pinned ? 'currentColor' : 'none'}" aria-hidden="true"><path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5-5.8-3.1L6.2 21l1.1-6.6L2.6 9.8l6.5-.9L12 3z" stroke="currentColor" stroke-width="1.5"/></svg>
             </button>
-            <button class="btn-open" data-open-tool="${escapeHtml(tool.id)}">Open <span aria-hidden="true">↗</span></button>
+            <a class="btn-open" href="${escapeHtml(tool.url)}" target="_blank" rel="noopener noreferrer" data-open-external="${escapeHtml(tool.id)}" aria-label="Open ${escapeHtml(tool.name)} in a new tab">Open <span aria-hidden="true">↗</span></a>
           </div>
         </div>
       </article>
@@ -2203,6 +1965,14 @@
     });
     qsa('[data-open-tool]', root).forEach(btn => {
       btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openAppModal(btn.dataset.openTool); });
+    });
+    qsa('[data-open-external]', root).forEach(a => {
+      a.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = a.dataset.openExternal;
+        trackLaunch(id);
+        addRecent(id);
+      });
     });
   }
 
@@ -2638,45 +2408,6 @@
     bindToolCards(rail);
   }
 
-  // ----------------------------- Submit tool -----------------------------
-  async function handleSubmitTool(e) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const feedback = $('submitToolFeedback');
-    if (!state.user) {
-      setFeedback(feedback, 'Please sign in to submit a tool.', 'error');
-      openAuthModal('login');
-      return;
-    }
-    const payload = {
-      name: form.name.value.trim(),
-      url: form.url.value.trim(),
-      category: form.category.value,
-      tags: form.tags.value.trim(),
-      description: form.description.value.trim(),
-      pricing: form.pricing ? form.pricing.value : 'free',
-      no_login: form.no_login ? form.no_login.checked : true,
-      no_watermark: form.no_watermark ? form.no_watermark.checked : true,
-      open_source: form.open_source ? form.open_source.checked : false
-    };
-    const btn = $('submitToolBtn');
-    btn.disabled = true;
-    btn.textContent = 'Submitting...';
-    setFeedback(feedback, '');
-    try {
-      const data = await api('/api/tools/submit', { method: 'POST', body: payload });
-      form.reset();
-      setFeedback(feedback, data.message || 'Tool submitted for review. Thank you!', 'success');
-      showToast('Tool submitted for admin review.', 'success');
-      await loadMyTools();
-    } catch (err) {
-      setFeedback(feedback, err.message || 'Could not submit tool.', 'error');
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Submit for review';
-    }
-  }
-
   // ----------------------------- Compare tools -----------------------------
   function toggleCompare(toolId) {
     if (!state.tools.some(t => t.id === toolId)) return;
@@ -3020,14 +2751,13 @@
       {
         type: 'action',
         id: 'cmd-my-tools',
-        label: 'Open My Tools',
-        sub: 'Publish and manage tools or websites you created',
-        glyph: '+',
-        keywords: 'my tools creator publish website portfolio',
+        label: 'Open Official Tools',
+        sub: 'See tools built by the UseKit team',
+        glyph: '✦',
+        keywords: 'my tools official usekit built',
         run: () => {
           closePalette();
-          scrollToSection('my-tools');
-          if (!state.user) showToast('Sign in to publish your own tools and websites.');
+          scrollToSection('official-tools');
         }
       },
       {
@@ -3388,7 +3118,7 @@
       });
     });
 
-    const sections = ['home', 'top-apps', 'directory', 'official-tools', 'my-tools', 'prompts', 'submit', 'faq'];
+    const sections = ['home', 'top-apps', 'directory', 'official-tools', 'prompts', 'faq'];
     if ('IntersectionObserver' in window) {
       const dockMap = { directory: 'directory', 'official-tools': 'my-tools' };
       const observer = new IntersectionObserver((entries) => {
@@ -3527,6 +3257,7 @@
 
     if ($('footerSignIn')) $('footerSignIn').addEventListener('click', () => openAuthModal('login'));
     if ($('footerJoin')) $('footerJoin').addEventListener('click', () => openAuthModal('register'));
+    if ($('footerMyTools')) $('footerMyTools').addEventListener('click', () => scrollToSection('official-tools'));
   }
 
   function isFormField(el) {
@@ -3568,10 +3299,6 @@
     if ($('stackDrawer')) $('stackDrawer').addEventListener('click', (e) => { if (e.target === $('stackDrawer')) closeStackDrawer(); });
     if ($('previewBackBtn')) $('previewBackBtn').addEventListener('click', closePreview);
     if ($('previewDrawer')) $('previewDrawer').addEventListener('click', (e) => { if (e.target === $('previewDrawer')) closePreview(); });
-  }
-
-  function initSubmitForm() {
-    if ($('submitToolForm')) $('submitToolForm').addEventListener('submit', handleSubmitTool);
   }
 
   function setFooterYear() {
@@ -4005,59 +3732,6 @@
     } catch {
       showToast('Could not copy - select the text manually.', 'error');
     }
-  }
-
-  // ----------------------------- Browser bookmarklet -----------------------------
-  function bookmarkletCode() {
-    const origin = window.location.origin;
-    return `javascript:(function(){var u=encodeURIComponent(location.href),t=encodeURIComponent(document.title);window.open('${origin}/?submit_url='+u+'&submit_title='+t,'_blank');})();`;
-  }
-
-  function initBookmarklet() {
-    const code = bookmarkletCode();
-    const link = $('bookmarkletLink');
-    if (link) link.setAttribute('href', code);
-    const pre = $('bookmarkletCode');
-    if (pre) pre.textContent = code;
-    if ($('copyBookmarkletBtn')) $('copyBookmarkletBtn').addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText(code); showToast('Bookmarklet code copied.', 'success'); }
-      catch { showToast('Could not copy the bookmarklet.', 'error'); }
-    });
-    if ($('footerBookmarklet')) $('footerBookmarklet').addEventListener('click', () => {
-      const modal = $('bookmarkletModal');
-      if (!modal) return;
-      modal.classList.add('open');
-      modal.setAttribute('aria-hidden', 'false');
-      document.body.classList.add('modal-open');
-    });
-    if ($('bookmarkletClose')) $('bookmarkletClose').addEventListener('click', () => {
-      const modal = $('bookmarkletModal');
-      if (!modal) return;
-      modal.classList.remove('open');
-      modal.setAttribute('aria-hidden', 'true');
-      syncBodyLock();
-    });
-    if ($('bookmarkletModal')) $('bookmarkletModal').addEventListener('click', (e) => {
-      if (e.target === $('bookmarkletModal')) $('bookmarkletClose').click();
-    });
-  }
-
-  function handleSubmitUrlParams() {
-    const params = new URLSearchParams(location.search);
-    const rawUrl = params.get('submit_url');
-    if (!rawUrl) return;
-    const title = params.get('submit_title') || '';
-    const form = $('submitToolForm');
-    if (!form) return;
-    const nameEl = form.elements.namedItem('name');
-    const urlEl = form.elements.namedItem('url');
-    if (nameEl) nameEl.value = String(title).slice(0, 80);
-    if (urlEl) urlEl.value = rawUrl;
-    setTimeout(() => {
-      scrollToSection('submit');
-      if (nameEl) { try { nameEl.focus(); } catch { /* ignore */ } }
-    }, 400);
-    showToast('Page loaded into the Submit Tool form - review and submit.', 'success');
   }
 
   // ----------------------------- Pomodoro focus timer -----------------------------
@@ -4600,14 +4274,10 @@
     initControls();
     initToolsSyncControls();
     initModals();
-    initSubmitForm();
-    bindMyTools();
     bindQuickUtilities();
     bindGrowthFeatures();
     initDropRouter();
     initRoleModes();
-    initBookmarklet();
-    handleSubmitUrlParams();
     initPWA();
     loadRecent();
 
@@ -4634,6 +4304,28 @@
     const catPathMatch = cleanPath.match(/^\/category\/([^/]+)$/i);
     if (catPathMatch) state.category = decodeURIComponent(catPathMatch[1]);
 
+    // Static-host clean routes: /trending, /best/:topic, /compare/:pair and
+    // /tool/:slug all land on index.html, so map them onto the storefront UI.
+    if (cleanPath === '/trending') {
+      state.sort = 'upvotes';
+    }
+    const bestMatch = cleanPath.match(/^\/best\/([^/]+)$/i);
+    if (bestMatch) {
+      const topic = decodeURIComponent(bestMatch[1]).toLowerCase();
+      const categoryByTopic = {
+        'pdf-tools': 'PDF', 'ai-tools': 'AI', 'developer-tools': 'Development',
+        'image-tools': 'Images', 'video-tools': 'Video', 'writing-tools': 'Writing'
+      };
+      if (categoryByTopic[topic]) state.category = categoryByTopic[topic];
+      else if (topic === 'no-signup-tools') state.quick = 'no_login';
+      else if (topic === 'free-tools') state.quick = 'free';
+      else if (topic === 'my-tools') state.quick = 'my_tools';
+    }
+    const toolPathMatch = cleanPath.match(/^\/tool\/([^/]+)$/i);
+    if (toolPathMatch) state.pendingToolSlug = decodeURIComponent(toolPathMatch[1]);
+    const comparePathMatch = cleanPath.match(/^\/compare\/([^/]+)$/i);
+    if (comparePathMatch) state.pendingComparePair = decodeURIComponent(comparePathMatch[1]);
+
     const savedView = readStore(VIEW_KEY, 'tf_view_mode');
     if (savedView === 'list' || savedView === 'grid') setView(savedView);
 
@@ -4650,7 +4342,6 @@
 
     await loadMe();
     loadUpvotes();
-    await loadMyTools();
 
     await toolsPromise;
     await stacksPromise;
@@ -4661,6 +4352,26 @@
     if ($('sortSelect')) $('sortSelect').value = state.sort;
     applyFilters();
     renderAll();
+    if (state.pendingToolSlug) {
+      const slug = state.pendingToolSlug;
+      state.pendingToolSlug = '';
+      const tool = state.tools.find(t => t.slug === slug || t.id === slug);
+      if (tool) openAppModal(tool.id);
+    }
+    if (state.pendingComparePair) {
+      const pair = state.pendingComparePair;
+      state.pendingComparePair = '';
+      const idx = pair.toLowerCase().indexOf('-vs-');
+      if (idx > 0) {
+        const a = state.tools.find(t => t.slug === pair.slice(0, idx));
+        const b = state.tools.find(t => t.slug === pair.slice(idx + 4));
+        if (a && b) {
+          state.compareIds = new Set([a.id, b.id]);
+          renderCompareBar();
+          openCompareModal();
+        }
+      }
+    }
     if (toolkitUsername) await loadPublicToolkit(toolkitUsername);
   }
 

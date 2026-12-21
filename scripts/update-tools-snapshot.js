@@ -12,8 +12,64 @@ const fs = require('fs');
 const path = require('path');
 
 const API_BASE = String(process.env.USEKIT_API_BASE || 'https://usekit.onrender.com').replace(/\/+$/, '');
+const SITE_BASE = String(process.env.USEKIT_SITE_BASE || 'https://usekit.site.je').replace(/\/+$/, '');
 const OUT_FILE = path.join(__dirname, '..', 'public', 'js', 'tools-snapshot.js');
+const ROBOTS_FILE = path.join(__dirname, '..', 'public', 'robots.txt');
+const SITEMAP_FILE = path.join(__dirname, '..', 'public', 'sitemap.xml');
 const TIMEOUT_MS = 25000;
+
+const BEST_TOPICS = [
+  'pdf-tools', 'ai-tools', 'developer-tools', 'no-signup-tools', 'student-tools',
+  'image-tools', 'video-tools', 'writing-tools', 'my-tools', 'free-tools'
+];
+
+function xmlEscape(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function writeSeoFiles(tools) {
+  const urls = [
+    { loc: `${SITE_BASE}/`, changefreq: 'daily', priority: '1.0' },
+    { loc: `${SITE_BASE}/my-tools`, changefreq: 'daily', priority: '0.95' },
+    { loc: `${SITE_BASE}/trending`, changefreq: 'daily', priority: '0.9' },
+    { loc: `${SITE_BASE}/start`, changefreq: 'monthly', priority: '0.5' },
+    { loc: `${SITE_BASE}/advertise`, changefreq: 'monthly', priority: '0.5' }
+  ];
+  for (const topic of BEST_TOPICS) {
+    urls.push({ loc: `${SITE_BASE}/best/${topic}`, changefreq: 'weekly', priority: '0.8' });
+  }
+  const categories = [...new Set(tools.map(t => t.category).filter(Boolean))];
+  for (const c of categories) {
+    urls.push({ loc: `${SITE_BASE}/category/${encodeURIComponent(c)}`, changefreq: 'weekly', priority: '0.6' });
+  }
+  const tags = [...new Set(tools.flatMap(t => (t.tags || [])).filter(Boolean))].slice(0, 200);
+  for (const tag of tags) {
+    urls.push({ loc: `${SITE_BASE}/tag/${encodeURIComponent(tag)}`, changefreq: 'weekly', priority: '0.5' });
+  }
+  for (const t of tools) {
+    urls.push({
+      loc: `${SITE_BASE}/tool/${encodeURIComponent(t.slug || t.id)}`,
+      lastmod: String(t.updated_at || t.created_at || '').slice(0, 10) || undefined,
+      changefreq: 'weekly',
+      priority: t.featured ? '0.9' : '0.7'
+    });
+  }
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n` +
+    `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    urls.map(u => `  <url>\n    <loc>${xmlEscape(u.loc)}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join('\n') +
+    `\n</urlset>\n`;
+  fs.writeFileSync(SITEMAP_FILE, xml, 'utf8');
+  fs.writeFileSync(
+    ROBOTS_FILE,
+    `User-agent: *\nAllow: /\nSitemap: ${SITE_BASE}/sitemap.xml\n`,
+    'utf8'
+  );
+}
 
 async function main() {
   const controller = new AbortController();
@@ -55,8 +111,10 @@ async function main() {
 `;
 
   fs.writeFileSync(OUT_FILE, content, 'utf8');
+  writeSeoFiles(tools);
   const kb = (Buffer.byteLength(content, 'utf8') / 1024).toFixed(1);
   console.log(`Updated ${path.relative(process.cwd(), OUT_FILE)} (${tools.length} tools, ${kb} KB)`);
+  console.log(`Updated ${path.relative(process.cwd(), SITEMAP_FILE)} and ${path.relative(process.cwd(), ROBOTS_FILE)}`);
 }
 
 main().catch((err) => {
